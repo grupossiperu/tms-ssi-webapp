@@ -112,15 +112,23 @@ const FormIncConductor = {
     try { const r = await llamarBackend('incConfig', {}); if (r && r.ok) this._cfg = r; } catch (e) { /* se reintenta al reportar */ }
   },
   cerrar: function () { const a = document.getElementById('incApp'); if (a) a.style.display = 'none'; document.body.style.overflow = ''; },
+  /** 30/11: vista previa "Ver como conductor" del MAESTRO (vistaComo.js): nombre del conductor simulado. */
+  _sim: function () { return typeof VistaComo !== 'undefined' ? VistaComo.conductor() : ''; },
+  _quien: function () { const s = this._sim(); return s ? { conductor: s } : {}; },
   _pintar: function (html) {
     const d = Sesion.datos() || {};
     const self = this;
-    document.getElementById('incApp').innerHTML = '<div class="top"><b>🚛 ' + esc(String(d.nombre || d.usuario || '').split(' ')[0]) + '</b>' +
-      (self._modoPanel ? '<button type="button" id="incCerrar">✕ ' + (self._volverA === 'inicio' ? 'Volver al inicio' : 'Volver al tablero') + '</button>' : '<button type="button" id="incSalir">Salir</button>') +
+    const nom = self._sim() || d.nombre || d.usuario || '';
+    const txtCerrar = self._volverA === 'maestro' ? 'Volver a Maestro' : self._volverA === 'inicio' ? 'Volver al inicio' : 'Volver al tablero';
+    document.getElementById('incApp').innerHTML = '<div class="top"><b>🚛 ' + esc(String(nom).split(' ')[0]) + '</b>' +
+      (self._modoPanel ? '<button type="button" id="incCerrar">✕ ' + txtCerrar + '</button>' : '<button type="button" id="incSalir">Salir</button>') +
       '</div><div class="cont">' + html + '</div>';
     const app = document.getElementById('incApp'); app.scrollTop = 0;
     if (self._modoPanel) {
-      app.querySelector('#incCerrar').addEventListener('click', function () { self.cerrar(); if (self._volverA !== 'inicio') FormIncTablero.abrir(); });
+      app.querySelector('#incCerrar').addEventListener('click', function () {
+        if (self._volverA === 'maestro' && typeof VistaComo !== 'undefined') { VistaComo.salir(); return; }
+        self.cerrar(); if (self._volverA !== 'inicio') FormIncTablero.abrir();
+      });
       return app;
     }
     app.querySelector('#incSalir').addEventListener('click', function () { document.getElementById('btn-cerrar-sesion') ? document.getElementById('btn-cerrar-sesion').click() : location.reload(); });
@@ -130,11 +138,12 @@ const FormIncConductor = {
   _inicio: function () {
     const self = this;
     const d = Sesion.datos() || {};
-    const app = self._pintar('<h2>Hola, ' + esc(String(d.nombre || '').split(' ')[0] || '') + ' 👋</h2>' +
-      (d.rol === 'CONDUCTOR' || !self._modoPanel ? '<button class="grande" id="incServ" style="background:#ea580c">🚚 MI SERVICIO Y QR</button>' : '') +
+    const comoCond = d.rol === 'CONDUCTOR' || !self._modoPanel || !!self._sim();
+    const app = self._pintar('<h2>Hola, ' + esc(String(self._sim() || d.nombre || '').split(' ')[0] || '') + ' 👋</h2>' +
+      (comoCond ? '<button class="grande" id="incServ" style="background:#ea580c">🚚 MI SERVICIO Y QR</button>' : '') +
       '<button class="grande" id="incRep" style="background:#dc2626">🚨 REPORTAR UNA FALLA</button>' +
       '<button class="grande" id="incMis" style="background:#1c3a5e">📋 MIS REPORTES</button>' +
-      (d.rol === 'CONDUCTOR' || !self._modoPanel ? '<button class="grande" id="incLiq" style="background:#047857">💰 MI LIQUIDACIÓN</button>' : '') +
+      (comoCond ? '<button class="grande" id="incLiq" style="background:#047857">💰 MI LIQUIDACIÓN</button>' : '') +
       '<p class="ayuda" style="text-align:center">Si algo falla en tu tracto o carreta, repórtalo aquí. El mecánico lo verá al instante.</p>' +
       (d.rol === 'CONDUCTOR' ? '<button type="button" id="incClave" style="display:block;margin:18px auto 0;background:#fff;border:2px solid #cbd5e1;border-radius:12px;padding:10px 16px;font-size:1rem;font-weight:700;color:#1c3a5e">🔑 Cambiar mi contraseña</button>' : ''));
     app.querySelector('#incRep').addEventListener('click', function () { if (self._r && self._r.lista && self._r.lista.length && self._r.km) self._lista(); else { self._r = {}; self._paso1(); } });
@@ -166,7 +175,7 @@ const FormIncConductor = {
     const app = self._pintar('<button class="atras" id="a">◀ Inicio</button><h2>🚚 Mi servicio</h2><div id="l">Cargando…</div>');
     app.querySelector('#a').addEventListener('click', () => self._inicio());
     let r = null;
-    try { r = await llamarBackend('miServicio', {}); } catch (e) { r = null; }
+    try { r = await llamarBackend('miServicio', self._quien()); } catch (e) { r = null; }
     const l = app.querySelector('#l');
     if (!r || !r.ok) { l.textContent = (r && r.mensaje) || 'No se pudo cargar. Revisa tu señal.'; return; }
     const lista = (r.servicios || []).slice().sort((a, b) => {
@@ -220,7 +229,7 @@ const FormIncConductor = {
     app.querySelector('#a').addEventListener('click', () => self._inicio());
     let r = self._liq;
     if (!r || quincena === undefined) {
-      try { r = await llamarBackend('liqMia', {}); } catch (e) { r = null; }
+      try { r = await llamarBackend('liqMia', self._quien()); } catch (e) { r = null; }
       self._liq = r;
     }
     const l = app.querySelector('#l');
