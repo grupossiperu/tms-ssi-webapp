@@ -57,12 +57,35 @@ const FormDatosViaje = {
         <button class="boton-secundario" id="btnBorrarFiltroViaje">Borrar filtro</button>
       </div>
       <div style="font-size:.78rem;color:#64748b;margin:-4px 0 6px" id="dvConteo"></div>
-      <div style="max-height:calc(74vh - 230px); min-height:220px; overflow:auto;">
+      <style>
+        #tablaDatosViaje { table-layout: fixed; width: 100%; font-size: .74rem; }
+        #tablaDatosViaje th, #tablaDatosViaje td { white-space: normal; word-break: break-word; overflow-wrap: anywhere; padding: 5px 4px; line-height: 1.25; vertical-align: middle; }
+        #tablaDatosViaje th { font-size: .72rem; }
+        #tablaDatosViaje .dv-c { text-align: center; }
+        #tablaDatosViaje .dv-sub { font-size: .68rem; color: #64748b; }
+        #tablaDatosViaje .dv-tc { display: inline-block; margin-top: 2px; padding: 0 5px; border-radius: 6px; background: #e0f2fe; color: #075985; font-size: .64rem; font-weight: 700; }
+        #tablaDatosViaje .badge-estado { font-size: .62rem; padding: 2px 5px; white-space: normal; }
+        #tablaDatosViaje .badge-datos { font-size: .66rem; padding: 2px 6px; }
+      </style>
+      <div style="max-height:calc(74vh - 230px); min-height:220px; overflow-y:auto; overflow-x:hidden;">
         <table class="tabla-lista" id="tablaDatosViaje">
+          <colgroup>
+            <col style="width:5.5%"><col style="width:5.5%"><col style="width:8%"><col style="width:10%"><col style="width:8.5%">
+            <col style="width:5.5%"><col style="width:6.5%"><col style="width:6.5%">
+            <col style="width:4.5%"><col style="width:4.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:4.5%"><col style="width:5.5%"><col style="width:4.5%">
+            <col style="width:5.5%"><col style="width:6%">
+          </colgroup>
           <thead><tr>
-            <th>Fecha</th><th>Cliente</th><th>Booking</th><th>Tipo de carga</th><th>Conductor</th>
-            <th>Tracto</th><th>Depósito de retiro</th><th>Fecha de retiro</th><th>Destino</th>
-            <th>Fecha de posicionamiento</th><th>Fecha de devolución</th><th title="Retiro vacío → salida del depósito">T. retiro</th><th title="Llegada → salida de planta. El extra se cuenta desde la cita o la llegada (la más tarde)">T. planta</th><th title="Servicio gasificado y horas de gasificado (inicio → fin)">Gasificado</th><th title="Llegada a cola de puerto → salida de puerto (4 h libres, todos los clientes)">T. puerto</th><th>Estado</th><th>Seguimiento</th>
+            <th>Fecha</th><th>Cliente</th><th>Booking</th><th>Conductor / tracto</th><th>Retiro</th><th>Destino</th>
+            <th>Cita posicionamiento</th><th>Cita devolución</th>
+            <th class="dv-c" title="Retiro vacío → salida del depósito">T. retiro</th>
+            <th class="dv-c" title="Salida del depósito → llegada a planta">T. ida</th>
+            <th class="dv-c" title="Llegada → salida de planta. El extra se cuenta desde la cita o la llegada (la más tarde)">T. planta</th>
+            <th class="dv-c" title="Servicio gasificado y horas de gasificado (inicio → fin)">Gasificado</th>
+            <th class="dv-c" title="Salida de planta → llegada a cola de puerto">T. retorno</th>
+            <th class="dv-c" title="Llegada a cola de puerto → salida de puerto (4 h libres, todos los clientes)">T. puerto</th>
+            <th class="dv-c" title="Inicio de ruta → fin de ruta (viaje completo)">T. viaje</th>
+            <th>Estado</th><th class="dv-c">Seguimiento</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -102,6 +125,15 @@ const FormDatosViaje = {
       const h = formatoHora(hora);
       if (sinFecha && h && h !== '-') return '<span title="Tiene hora pero falta la fecha: complétala en Completar acarreo o Editar datos" style="display:inline-block;padding:1px 6px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:.72rem;font-weight:700">Falta fecha · ' + h + '</span>';
       return formatoFechaHora(fecha, hora);
+    }
+    // Fecha arriba y hora abajo (para que las columnas sean angostas).
+    function fh2(fecha, hora, conAviso) {
+      const sinFecha = !fecha || String(fecha).trim() === '-' || isNaN(new Date(fecha).getTime());
+      const h = formatoHora(hora);
+      if (conAviso && sinFecha && h && h !== '-') return fechaHoraOAviso(fecha, hora);
+      const f = formatoFecha(fecha);
+      if (!f && !h) return '';
+      return (f || '') + (h && h !== '-' ? '<div class="dv-sub">' + h + '</div>' : '');
     }
     function formatoFechaHora(fecha, hora) {
       const f = formatoFecha(fecha);
@@ -182,22 +214,25 @@ const FormDatosViaje = {
         const completo = !!f._seguimientoCompleto;
         const tr = document.createElement('tr');
         tr.dataset.fila = f._fila;
+        const cv = self._calc(f);
+        const tc = mayus(f['TIPO DE CARGA']);
+        const tcCorto = /^EXPO/.test(tc) ? 'EXPO' : /^IMPO/.test(tc) ? 'IMPO' : tc;
         tr.innerHTML = `
           <td>${formatoFecha(f['FECHA DE PROGRAMACION'])}</td>
-          <td>${f['CLIENTE PARA FACTURACIÓN'] || ''}</td>
-          <td>${f['BOOKING'] || ''}${f['CODIGO SERVICIO'] ? '<div style="font-size:.7rem;color:#64748b">' + f['CODIGO SERVICIO'] + '</div>' : ''}</td>
-          <td>${f['TIPO DE CARGA'] || ''}</td>
-          <td>${f['CONDUCTOR'] || ''}</td>
-          <td>${f['PLACA TRACTO'] || ''}</td>
-          <td>${f['DEPOSITO DE RETIRO'] || ''}</td>
-          <td class="celda-fechahora">${formatoFechaHora(f['FECHA DE RETIRO'], f['HORA DE RETIRO'])}</td>
-          <td>${f['DESTINO 1'] || ''}</td>
-          <td class="celda-fechahora">${formatoFechaHora(f['FECHA DE POSICIONAMIENTO 1'], f['HORA DE POSICIONAMIENTO 1'])}</td>
-          <td class="celda-fechahora">${fechaHoraOAviso(f['FECHA DE DEVOLUCION'], f['HORA DE DEVOLUCION'])}</td>
-          <td class="dv-retiro" style="text-align:center;cursor:pointer;">${self._celdaH(self._calc(f).enRetiro)}</td>
-          <td class="dv-planta" style="text-align:center;cursor:pointer;">${self._celdaPlanta(f)}</td>
-          <td class="dv-gas" style="text-align:center;cursor:pointer;">${self._celdaGas(f)}</td>
-          <td class="dv-puerto" style="text-align:center;cursor:pointer;">${self._celdaPuerto(f)}</td>
+          <td>${esc(f['CLIENTE PARA FACTURACIÓN'] || '')}${tcCorto ? '<div><span class="dv-tc" title="' + esc(tc) + '">' + esc(tcCorto) + '</span></div>' : ''}</td>
+          <td>${esc(f['BOOKING'] || '')}${f['CODIGO SERVICIO'] ? '<div class="dv-sub">' + esc(f['CODIGO SERVICIO']) + '</div>' : ''}</td>
+          <td>${esc(f['CONDUCTOR'] || '')}${f['PLACA TRACTO'] ? '<div class="dv-sub">' + esc(f['PLACA TRACTO']) + '</div>' : ''}</td>
+          <td>${esc(f['DEPOSITO DE RETIRO'] || '')}<div class="dv-sub">${fh2(f['FECHA DE RETIRO'], f['HORA DE RETIRO']).replace('<div class="dv-sub">', ' ').replace('</div>', '')}</div></td>
+          <td>${esc(f['DESTINO 1'] || '')}</td>
+          <td>${fh2(f['FECHA DE POSICIONAMIENTO 1'], f['HORA DE POSICIONAMIENTO 1'])}</td>
+          <td>${fh2(f['FECHA DE DEVOLUCION'], f['HORA DE DEVOLUCION'], true)}</td>
+          <td class="dv-retiro dv-c" style="cursor:pointer;">${self._celdaH(cv.enRetiro)}</td>
+          <td class="dv-ida dv-c" style="cursor:pointer;">${self._celdaH(cv.enIda)}</td>
+          <td class="dv-planta dv-c" style="cursor:pointer;">${self._celdaPlanta(f)}</td>
+          <td class="dv-gas dv-c" style="cursor:pointer;">${self._celdaGas(f)}</td>
+          <td class="dv-ret dv-c" style="cursor:pointer;">${self._celdaH(cv.enRetorno)}</td>
+          <td class="dv-puerto dv-c" style="cursor:pointer;">${self._celdaPuerto(f)}</td>
+          <td class="dv-viaje dv-c" style="cursor:pointer;">${self._celdaH(cv.enViaje)}</td>
           <td><span class="badge-estado est-${(String(f['ESTADO'] || '').trim().toUpperCase() || 'PROGRAMADO').replace(/\s+/g, '-').toLowerCase()}">${esc(String(f['ESTADO'] || '').trim() || 'PROGRAMADO')}</span></td>
           <td style="text-align:center;">
             ${completo
@@ -209,7 +244,7 @@ const FormDatosViaje = {
           ev.stopPropagation();
           self._abrirSeguimiento(f._fila, f);
         });
-        tr.querySelectorAll('.dv-planta, .dv-retiro, .dv-gas, .dv-puerto').forEach(function (td) {
+        tr.querySelectorAll('.dv-planta, .dv-retiro, .dv-gas, .dv-puerto, .dv-ida, .dv-ret, .dv-viaje').forEach(function (td) {
           td.addEventListener('click', function (ev) { ev.stopPropagation(); self._abrirSeguimiento(f._fila, f); });
         });
 
@@ -685,6 +720,9 @@ const FormDatosViaje = {
       enPuerto: this._horas(this._fecha(f._llegadaPuerto), this._fecha(f._salidaPuerto)),
       retVacio: this._fecha(f._retiroVacio), salVacio: this._fecha(f._salidaVacio),
       enRetiro: this._horas(this._fecha(f._retiroVacio), this._fecha(f._salidaVacio)),
+      enIda: this._horas(this._fecha(f._salidaVacio), this._fecha(f._llegadaPlanta)),
+      enRetorno: this._horas(sal, this._fecha(f._llegadaPuerto)),
+      enViaje: this._horas(this._fecha(f._inicioRuta), this._fecha(f._finRuta)),
       esGas: this._esGas(f), enGas: this._horas(this._fecha(f._gasIni), this._fecha(f._gasFin)),
       enGasPu: this._horas(this._fecha(f._gasIni), this._fecha(f._salidaPuerto)) };
   },
