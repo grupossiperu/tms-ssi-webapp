@@ -53,16 +53,26 @@ async function llamarBackend(accion, datos) {
     throw new Error('API_URL no configurada');
   }
 
-  const respuesta = await fetch(CONFIG_APP.API_URL, {
-    method: 'POST',
-    // text/plain evita que el navegador dispare un preflight OPTIONS,
-    // que los Web Apps de Apps Script no responden.
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ accion: accion, datos: datos || {}, token: Sesion.token(), amVer: window.__amVer || '', pk: 1 })
-  });
+  // 04/12/2026: si el servidor rechaza la petición (muchas a la vez → "Failed to fetch"),
+  // se reintenta hasta 2 veces (a los 1.5 s y 3 s) antes de mostrar el error.
+  const cuerpo = JSON.stringify({ accion: accion, datos: datos || {}, token: Sesion.token(), amVer: window.__amVer || '', pk: 1 });
+  let respuesta = null;
+  for (let intento = 0; intento < 3; intento++) {
+    if (intento) await new Promise(function (ok) { setTimeout(ok, intento * 1500); });
+    try {
+      respuesta = await fetch(CONFIG_APP.API_URL, {
+        method: 'POST',
+        // text/plain evita que el navegador dispare un preflight OPTIONS,
+        // que los Web Apps de Apps Script no responden.
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: cuerpo
+      });
+      if (respuesta.ok) break;
+    } catch (e) { respuesta = null; }
+  }
 
-  if (!respuesta.ok) {
-    throw new Error('Error de red al llamar a ' + accion);
+  if (!respuesta || !respuesta.ok) {
+    throw new Error('El servidor está ocupado o no hubo conexión (' + accion + '). Intente de nuevo en unos segundos.');
   }
 
   // Si Apps Script responde una página HTML de error (cuota, timeout), json() falla sin explicar nada.
