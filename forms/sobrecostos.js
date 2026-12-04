@@ -216,7 +216,7 @@ const FormSobrecostos = {
         '<span class="sub">' + g.items.length + ' sobrecosto(s)' + (p.length ? ' · ' + p.length + ' por facturar' : (g.items.some(x => x.facturado) ? ' · todo facturado' : ' · nada por facturar')) + '</span></td>' +
         '<td style="text-align:right"><b style="font-size:.9rem">' + [tU ? '$ ' + tU.toFixed(2) : '', tS ? 'S/ ' + tS.toFixed(2) : ''].filter(Boolean).join(' + ') + '</b>' + (p.length ? '<span class="sub">por facturar</span>' : '') + '</td>' +
         '<td colspan="2"></td><td>' + (p.length ? '<button type="button" class="scr-b" style="background:#1c3a5e;color:#fff;border-color:#1c3a5e" data-acc="factbk" data-bk="' + esc(g.k) + '">💲 Facturar BK' + (p.length > 1 ? ' (' + p.length + ')' : '') + '</button>' : '') +
-        (x0.filaServicio ? '<button type="button" class="scr-b" data-acc="seg" data-f="' + x0.fila + '">⏱ Seguimiento</button>' : '') + '</td></tr>';
+        (x0.filaServicio ? '<button type="button" class="scr-b" data-acc="seg" data-f="' + x0.fila + '">🚚 Ver viaje</button>' : '') + '</td></tr>';
       h += g.items.map(function (x) {
         const mon = /S\//.test(x.moneda) ? 'S/' : '$';
         const est = x.facturado ? '<span class="scr-tag" style="background:#dcfce7;color:#166534">Facturado</span>' + (x.factura ? '<span class="sub">' + esc(x.factura) + (x.fechaFactura ? ' · ' + esc(x.fechaFactura) : '') + '</span>' : '')
@@ -224,12 +224,12 @@ const FormSobrecostos = {
           : x.sinCobro ? '<span class="scr-tag" style="background:#e2e8f0;color:#475569" title="No se cobra">No se cobra (0)</span>'
           : '<span class="scr-tag" style="background:#fef3c7;color:#92400e">Por facturar</span>';
         const rol = self._rol(), editable = !x.facturado && !x.anulado;
-        const acc = (editable && (rol === 'MAESTRO' || rol === 'FACTURACION') ? '<button type="button" class="scr-b" data-acc="editar" data-f="' + x.fila + '">✎ Editar</button>' : '') +
+        const acc = (x.filaServicio ? '<button type="button" class="scr-b" data-acc="seg" data-f="' + x.fila + '">🚚 Ver viaje</button>' : '') + (editable && (rol === 'MAESTRO' || rol === 'FACTURACION') ? '<button type="button" class="scr-b" data-acc="editar" data-f="' + x.fila + '">✎ Editar</button>' : '') +
           (editable && rol === 'MAESTRO' ? '<button type="button" class="scr-b" data-acc="cero" data-f="' + x.fila + '">0 Poner en 0</button><button type="button" class="scr-b" style="color:#b91c1c;border-color:#fca5a5" data-acc="anular" data-f="' + x.fila + '">✕ Anular</button>' : '') +
           (x.edicion ? '<button type="button" class="scr-b" data-acc="hist" data-f="' + x.fila + '">🕘 Historial</button>' : '');
         const editTxt = x.edicion ? '<span class="sub" title="' + esc(x.edicion.motivo || '') + '">✎ ' + esc(String(x.edicion.accion || '').toLowerCase()) + ' · ' + esc(x.edicion.usuario) + ' · ' + esc(x.edicion.fecha) + '</span>' : '';
         return '<tr' + (x.anulado ? ' style="opacity:.55;text-decoration:line-through"' : '') + '><td><input type="checkbox" class="scr-chk" data-f="' + x.fila + '"' + (self._marcados.has(x.fila) ? ' checked' : '') + '></td>' +
-          '<td style="color:#64748b">' + esc(x.fecha) + '</td><td style="color:#64748b">' + esc(x.codigo) + '</td><td></td><td style="color:#64748b">' + esc(x.placa) + '</td><td><b>' + esc(self._mot(x.tipo)) + '</b></td>' +
+          '<td style="color:#64748b">' + esc(x.fecha) + '</td><td>' + (x.filaServicio ? '<button type="button" data-acc="seg" data-f="' + x.fila + '" title="Ver el viaje" style="background:none;border:0;padding:0;color:#1d4ed8;text-decoration:underline;cursor:pointer;font:inherit">' + esc(x.codigo) + '</button>' : '<span style="color:#64748b">' + esc(x.codigo) + '</span>') + '</td><td></td><td style="color:#64748b">' + esc(x.placa) + '</td><td><b>' + esc(self._mot(x.tipo)) + '</b></td>' +
           '<td>' + (x.unidad ? x.cantidad + ' ' + x.unidad : x.cantidad) + '</td><td>' + mon + ' ' + Number(x.precio).toFixed(2) + '</td>' +
           '<td style="text-align:right">' + mon + ' ' + Number(x.total).toFixed(2) + '</td><td>' + esc(x.obs) + '</td><td>' + est + editTxt + '</td><td>' + acc + '</td></tr>';
       }).join('');
