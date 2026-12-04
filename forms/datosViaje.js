@@ -350,6 +350,15 @@ const FormDatosViaje = {
         <span>Código: <b>${esc(f['CODIGO SERVICIO'] || '')}</b></span><span>Conductor: <b>${esc(f['CONDUCTOR'] || '')}</b> (${esc(f['PLACA TRACTO'] || '')})</span>
         <span>Destino: <b>${esc(f['DESTINO 1'] || '')}</b></span><span>Horas libres en planta: <b>${libres} h</b></span>
       </div>
+      ${(function () { // 04/12/2026 (v143): quién completó el seguimiento, solo lo ve el MAESTRO
+        const d = (typeof Sesion !== 'undefined' && Sesion.datos) ? (Sesion.datos() || {}) : {};
+        if (String(d.rol || '').toUpperCase() !== 'MAESTRO') return '';
+        const txt = f._segPor
+          ? 'Completado por: <b>' + esc(f._segPor) + '</b>' + (f._segFecha ? ' · ' + esc(f._segFecha) : '') +
+            (f._segModPor && (f._segModPor !== f._segPor || f._segModFecha !== f._segFecha) ? ' &nbsp;|&nbsp; Última modificación: <b>' + esc(f._segModPor) + '</b>' + (f._segModFecha ? ' · ' + esc(f._segModFecha) : '') : '')
+          : '<span style="color:#94a3b8">Sin registro de quién lo completó (se registra desde el 04/12/2026)</span>';
+        return '<div style="margin:-4px 0 10px;padding:6px 12px;background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;font-size:.82rem;color:#3730a3">👤 ' + txt + ' <span style="float:right;color:#6366f1;font-size:.72rem">solo visible para Maestro</span></div>';
+      })()}
       <div class="sg-etapas">
         ${etapa(1, '📦', 'Retiro del contenedor', 'Cita de retiro', retiro, 'sgRes1')}
         ${etapa(2, '🏭', 'Planta', 'Cita (posicionamiento)', cita, 'sgRes2')}
