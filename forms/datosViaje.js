@@ -30,7 +30,10 @@ const FormDatosViaje = {
   },
 
   /** HTML de la lista (filtros iguales a Acarreo + Seguimiento). */
+  _esMaestro: function () { const d = (typeof Sesion !== 'undefined' && Sesion.datos) ? (Sesion.datos() || {}) : {}; return String(d.rol || '').toUpperCase() === 'MAESTRO'; },
+
   _htmlLista: function () {
+    const maestro = this._esMaestro();
     return `
       <style>
         #dvFiltros select, #dvFiltros input { max-width: 200px; }
@@ -73,7 +76,7 @@ const FormDatosViaje = {
             <col style="width:5.5%"><col style="width:5.5%"><col style="width:8%"><col style="width:10%"><col style="width:8.5%">
             <col style="width:5.5%"><col style="width:6.5%"><col style="width:6.5%">
             <col style="width:4.5%"><col style="width:4.5%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:4.5%"><col style="width:5.5%"><col style="width:4.5%">
-            <col style="width:5.5%"><col style="width:6%">
+            <col style="width:5.5%"><col style="width:6%">${maestro ? '<col style="width:6%">' : ''}
           </colgroup>
           <thead><tr>
             <th>Fecha</th><th>Cliente</th><th>Booking</th><th>Conductor / tracto</th><th>Retiro</th><th>Destino</th>
@@ -85,7 +88,7 @@ const FormDatosViaje = {
             <th class="dv-c" title="Salida de planta → llegada a cola de puerto">T. retorno</th>
             <th class="dv-c" title="Llegada a cola de puerto → salida de puerto (4 h libres, todos los clientes)">T. puerto</th>
             <th class="dv-c" title="Inicio de ruta → fin de ruta (viaje completo)">T. viaje</th>
-            <th>Estado</th><th class="dv-c">Seguimiento</th>
+            <th>Estado</th><th class="dv-c">Seguimiento</th>${maestro ? '<th class="dv-c" title="Solo Maestro: sobrecostos del viaje (por facturar o ya registrados)">Sobrecostos</th>' : ''}
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -97,6 +100,7 @@ const FormDatosViaje = {
 
   _wireLista: function (raiz) {
     const self = this;
+    const maestro = self._esMaestro();
 
     function formatoFecha(v) {
       if (!v) return '';
@@ -226,25 +230,25 @@ const FormDatosViaje = {
           <td>${esc(f['DESTINO 1'] || '')}</td>
           <td>${fh2(f['FECHA DE POSICIONAMIENTO 1'], f['HORA DE POSICIONAMIENTO 1'])}</td>
           <td>${fh2(f['FECHA DE DEVOLUCION'], f['HORA DE DEVOLUCION'], true)}</td>
-          <td class="dv-retiro dv-c" style="cursor:pointer;">${self._celdaH(cv.enRetiro)}</td>
+          <td class="dv-retiro dv-c" style="cursor:pointer;">${self._celdaH(cv.enRetiro)}${self._par(f._retiroVacio, f._salidaVacio)}</td>
           <td class="dv-ida dv-c" style="cursor:pointer;">${self._celdaH(cv.enIda)}</td>
-          <td class="dv-planta dv-c" style="cursor:pointer;">${self._celdaPlanta(f)}</td>
-          <td class="dv-gas dv-c" style="cursor:pointer;">${self._celdaGas(f)}</td>
+          <td class="dv-planta dv-c" style="cursor:pointer;">${self._celdaPlanta(f)}${self._par(f._llegadaPlanta, f._salidaPlanta)}</td>
+          <td class="dv-gas dv-c" style="cursor:pointer;">${self._celdaGas(f)}${self._esGas(f) ? self._par(f._gasIni, f._gasFin) : ''}</td>
           <td class="dv-ret dv-c" style="cursor:pointer;">${self._celdaH(cv.enRetorno)}</td>
-          <td class="dv-puerto dv-c" style="cursor:pointer;">${self._celdaPuerto(f)}</td>
+          <td class="dv-puerto dv-c" style="cursor:pointer;">${self._celdaPuerto(f)}${self._par(f._llegadaPuerto, f._salidaPuerto)}</td>
           <td class="dv-viaje dv-c" style="cursor:pointer;">${self._celdaH(cv.enViaje)}</td>
           <td><span class="badge-estado est-${(String(f['ESTADO'] || '').trim().toUpperCase() || 'PROGRAMADO').replace(/\s+/g, '-').toLowerCase()}">${esc(String(f['ESTADO'] || '').trim() || 'PROGRAMADO')}</span></td>
           <td style="text-align:center;">
             ${completo
               ? '<span class="badge-datos completo" title="Clic para revisar el seguimiento">Completo</span>'
               : '<span class="badge-datos incompleto" title="Clic para completar el seguimiento">Incompleto</span>'}
-          </td>`;
+          </td>${maestro ? '<td class="dv-sc dv-c" style="cursor:pointer;">' + self._celdaSc(f) + '</td>' : ''}`;
 
         tr.querySelector('.badge-datos').addEventListener('click', function (ev) {
           ev.stopPropagation();
           self._abrirSeguimiento(f._fila, f);
         });
-        tr.querySelectorAll('.dv-planta, .dv-retiro, .dv-gas, .dv-puerto, .dv-ida, .dv-ret, .dv-viaje').forEach(function (td) {
+        tr.querySelectorAll('.dv-planta, .dv-retiro, .dv-gas, .dv-puerto, .dv-ida, .dv-ret, .dv-viaje, .dv-sc').forEach(function (td) {
           td.addEventListener('click', function (ev) { ev.stopPropagation(); self._abrirSeguimiento(f._fila, f); });
         });
 
@@ -706,6 +710,26 @@ const FormDatosViaje = {
     return new Date(d.getFullYear(), d.getMonth(), d.getDate(), hh, mm);
   },
   _fecha: function (v) { if (!v) return null; const d = new Date(v); return isNaN(d.getTime()) ? null : d; },
+  // 04/12/2026: horas reales de entrada y salida debajo del tiempo (fecha solo si cambia de día)
+  _par: function (a, b) {
+    const da = this._fecha(a), db = this._fecha(b);
+    if (!da && !db) return '';
+    const p = n => String(n).padStart(2, '0'), d = x => p(x.getDate()) + '/' + p(x.getMonth() + 1), h = x => p(x.getHours()) + ':' + p(x.getMinutes());
+    const s1 = da ? d(da) + ' ' + h(da) : '—';
+    const s2 = db ? ((da && d(da) === d(db)) ? h(db) : d(db) + ' ' + h(db)) : '—';
+    return '<div class="dv-sub" style="font-size:.62rem;white-space:nowrap;margin-top:1px">' + s1 + '<br>→ ' + s2 + '</div>';
+  },
+  // 04/12/2026: sobrecostos del viaje (solo Maestro): por facturar o ya registrados
+  _celdaSc: function (f) {
+    const sc = (f._sc || []).filter(x => !/^ANULADO/.test(String(x.tipo || '')));
+    if (!sc.length) return '<span style="color:#94a3b8">—</span>';
+    const fact = x => / F\.$|FACT/.test(String(x.tipo || ''));
+    const pend = sc.filter(x => !fact(x) && Number(x.total) > 0);
+    const tit = sc.map(x => String(x.tipo || '') + ' · ' + (x.moneda || '') + ' ' + Number(x.total || 0).toFixed(2)).join('\n');
+    return pend.length
+      ? '<span title="' + esc(tit) + '" style="display:inline-block;padding:1px 6px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:.66rem;font-weight:700">Por facturar (' + pend.length + ')</span>'
+      : '<span title="' + esc(tit) + '" style="display:inline-block;padding:1px 6px;border-radius:8px;background:#dcfce7;color:#166534;font-size:.66rem;font-weight:700">✓ Registrado (' + sc.length + ')</span>';
+  },
   _fh: function (d) {
     if (!d) return '—';
     const p = n => String(n).padStart(2, '0');
