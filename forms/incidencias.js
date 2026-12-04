@@ -144,6 +144,7 @@ const FormIncConductor = {
       '<button class="grande" id="incRep" style="background:#dc2626">🚨 REPORTAR UNA FALLA</button>' +
       '<button class="grande" id="incMis" style="background:#1c3a5e">📋 MIS REPORTES</button>' +
       (comoCond ? '<button class="grande" id="incLiq" style="background:#047857">💰 MI LIQUIDACIÓN</button>' : '') +
+      (comoCond ? '<button class="grande" id="incDocs" style="background:#6d28d9">📄 MIS DOCUMENTOS</button>' : '') +
       '<p class="ayuda" style="text-align:center">Si algo falla en tu tracto o carreta, repórtalo aquí. El mecánico lo verá al instante.</p>' +
       (d.rol === 'CONDUCTOR' ? '<button type="button" id="incClave" style="display:block;margin:18px auto 0;background:#fff;border:2px solid #cbd5e1;border-radius:12px;padding:10px 16px;font-size:1rem;font-weight:700;color:#1c3a5e">🔑 Cambiar mi contraseña</button>' : ''));
     app.querySelector('#incRep').addEventListener('click', function () { if (self._r && self._r.lista && self._r.lista.length && self._r.km) self._lista(); else { self._r = {}; self._paso1(); } });
@@ -151,6 +152,41 @@ const FormIncConductor = {
     const bl = app.querySelector('#incLiq'); if (bl) bl.addEventListener('click', function () { self._miLiq(); });
     const bc = app.querySelector('#incClave'); if (bc) bc.addEventListener('click', function () { self._miClave(); });
     const bs = app.querySelector('#incServ'); if (bs) bs.addEventListener('click', function () { self._miServicio(); });
+    const bd = app.querySelector('#incDocs'); if (bd) bd.addEventListener('click', function () { self._misDocs(); });
+  },
+
+  /* ===== v144: Mis documentos (solo lectura): los del conductor, su tracto y su semirremolque ===== */
+  _misDocs: async function () {
+    const self = this;
+    const app = self._pintar('<button class="atras" id="a">◀ Inicio</button><h2>📄 Mis documentos</h2><div id="l">Cargando…</div>');
+    app.querySelector('#a').addEventListener('click', () => self._inicio());
+    let r = null;
+    try { r = await llamarBackend('misDocumentos', self._quien()); } catch (e) { r = null; }
+    const l = app.querySelector('#l');
+    if (!r || !r.ok) { l.textContent = (r && r.mensaje) || 'No se pudo cargar. Revisa tu señal.'; return; }
+    const COL = { OK: ['#dcfce7', '#166534'], POR_VENCER: ['#fef3c7', '#92400e'], VENCIDO: ['#fee2e2', '#b91c1c'], PENDIENTE: ['#e2e8f0', '#475569'] };
+    const fch = v => { if (!v) return ''; const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[3] + '/' + m[2] + '/' + m[1]; const d = new Date(v); return isNaN(d) ? String(v) : String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(); };
+    const txt = x => x.estado === 'VENCIDO' ? 'Vencido' + (x.dias != null ? ' hace ' + Math.abs(x.dias) + ' d' : '')
+      : x.estado === 'POR_VENCER' ? (x.dias === 0 ? 'Vence hoy' : 'Vence en ' + x.dias + ' d')
+      : x.estado === 'OK' ? 'Vigente' : 'Sin fecha';
+    const bloque = (titulo, docs, aviso) => '<div style="background:#fff;border:2px solid #e2e8f0;border-radius:14px;padding:10px 12px;margin-bottom:12px">' +
+      '<div style="font-weight:800;color:#1c3a5e;font-size:1.05rem;margin-bottom:6px">' + titulo + '</div>' +
+      (aviso ? '<div class="ayuda">' + aviso + '</div>' : (docs.length ? docs.map(x => {
+        const c = COL[x.estado] || COL.PENDIENTE;
+        return '<div style="border-top:1px solid #f1f5f9;padding:8px 0">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(x.etiqueta || '') + '</b>' +
+          '<span style="background:' + c[0] + ';color:' + c[1] + ';border-radius:10px;padding:2px 8px;font-size:.8rem;font-weight:700;white-space:nowrap">' + txt(x) + '</span></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><span style="color:#475569">Vence: <b>' + (fch(x.fechaVencimiento) || '—') + '</b></span>' +
+          (x.archivoUrl ? '<a href="' + esc(x.archivoUrl) + '" target="_blank" rel="noopener" style="background:#1c3a5e;color:#fff;border-radius:10px;padding:6px 12px;text-decoration:none;font-weight:700">Ver archivo</a>' : '<span style="color:#94a3b8">Sin archivo</span>') +
+          '</div></div>';
+      }).join('') : '<div class="ayuda">No hay documentos registrados.</div>')) + '</div>';
+    l.innerHTML =
+      bloque('👤 Mis documentos', r.persona.documentos || []) +
+      bloque('🚛 Mi tracto' + (r.tracto.placa ? ' · ' + esc(r.tracto.placa) : ''), r.tracto.documentos || [],
+        !r.tracto.placa ? 'No tienes un servicio asignado.' : (!r.tracto.encontrado ? 'Esta placa no está registrada en Documentos. Consulta con la oficina.' : '')) +
+      bloque('🚚 Mi semirremolque' + (r.carreta.placa ? ' · ' + esc(r.carreta.placa) : ''), r.carreta.documentos || [],
+        !r.carreta.placa ? 'No tienes un servicio asignado.' : (!r.carreta.encontrado ? 'Esta placa no está registrada en Documentos. Consulta con la oficina.' : '')) +
+      '<p class="ayuda" style="text-align:center">' + (r.servicio ? 'Unidades de tu servicio ' + esc(r.servicio) + (r.activo ? '' : ' (último servicio)') + '. ' : '') + 'Si algún dato está mal, avisa a la oficina.</p>';
   },
 
   /* ===== v137: Mi servicio (hoja del servicio + QR de combustible Repsol) ===== */
