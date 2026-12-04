@@ -313,7 +313,11 @@ const FormDatosViaje = {
         campos.filter(c => c.etapa === n).map(campo).join('') +
         '<div class="sg-res" id="' + idRes + '">—</div></div>';
     };
-    const MOT = { 'HORAS EXTRAS PLANTA': 'Horas extras en planta', 'GASIFICADO': 'Gasificado (horas)', 'HORAS EXTRAS PUERTO': 'Horas extras en puerto', 'PERNOCTE': 'Pernocte' };
+    const MOT = { 'HORAS EXTRAS PLANTA': 'Horas extras en planta', 'GASIFICADO': 'Gasificado (horas)', 'HORAS EXTRAS PUERTO': 'Horas extras en puerto', 'PERNOCTE': 'Pernocte',
+      'SOBREESTADIA': 'Sobreestadía', 'REPROGRAMACION': 'Reprogramación', 'FALSO FLETE': 'Falso flete', 'PUNTO ADICIONAL': 'Punto adicional', 'FALTA NOMBRADA': 'Falta nombrada', 'OTRO SOBRECOSTO': 'Otro (escribir concepto)' };
+    // 04/12/2026: unidad y etiquetas por motivo
+    const SC_UNI = { 'HORAS EXTRAS PLANTA': ['Horas', 'Tarifa por hora (con IGV)'], 'HORAS EXTRAS PUERTO': ['Horas', 'Tarifa por hora (con IGV)'], 'GASIFICADO': ['Horas', 'Tarifa por hora (con IGV)'],
+      'PERNOCTE': ['Noches', 'Tarifa por noche (con IGV)'], 'SOBREESTADIA': ['Cantidad (horas)', 'Tarifa por hora (con IGV)'] };
     const scTabla = () => (f._sc || []).length
       ? '<table class="tabla-lista" style="margin-top:6px"><thead><tr><th>Código</th><th>Motivo</th><th>Cantidad</th><th>Total</th><th>Observación</th></tr></thead><tbody>' +
         f._sc.map(x => '<tr><td>' + esc(x.codigo) + '</td><td>' + esc(x.tipo) + '</td><td>' + (x.cantidad || '') + '</td><td>' + esc(x.moneda) + ' ' + Number(x.total || 0).toFixed(2) + '</td><td>' + esc(x.obs) + '</td></tr>').join('') + '</tbody></table>'
@@ -373,6 +377,7 @@ const FormDatosViaje = {
             <div class="campo"><label id="dvScCantLbl">Horas</label><input type="number" id="dvScCant" step="0.5" min="0"></div>
             <div class="campo"><label id="dvScPrecioLbl">Tarifa por hora (con IGV)</label><input type="number" id="dvScPrecio" step="0.01" min="0" placeholder="0.00"></div>
             <div class="campo"><label>Moneda</label><select id="dvScMoneda"><option value="$">Dólares ($)</option><option value="S/">Soles (S/)</option></select></div>
+            <div class="campo" id="dvScConceptoCampo" style="grid-column:1/-1;display:none"><label>Concepto (sale en la factura) *</label><input type="text" id="dvScConcepto" autocomplete="off" maxlength="60" placeholder="Ej.: LAVADO DE CONTENEDOR"></div>
             <div class="campo" style="grid-column:1/-1"><label>Observación</label><input type="text" id="dvScObs" autocomplete="off"></div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
@@ -449,6 +454,7 @@ const FormDatosViaje = {
         if (gasCobrar && !cobradoGas) sug.push(nc.GASIFICADO ? bNo('GASIFICADO', gasCobrar, 'Gasificado') : '<button data-m="HORAS EXTRAS PUERTO">+ Facturar ' + gasCobrar.toFixed(1) + ' h extra en puerto (desde el gasificado)</button>' + bNo('GASIFICADO', gasCobrar));
         if (extraPu > 0 && !cobradoPuerto) sug.push(nc.PUERTO ? bNo('PUERTO', extraPu, 'Horas extra en puerto') : '<button data-m="HORAS EXTRAS PUERTO">+ Facturar ' + extraPu.toFixed(1) + ' h extra en puerto</button>' + bNo('PUERTO', extraPu));
         sug.push('<button data-m="PERNOCTE">+ Facturar pernocte</button>');
+        sug.push('<button data-m="OTRO_MENU" style="border-color:#1c3a5e;color:#1c3a5e">+ Otro sobrecosto</button>');
         const avisos = [];
         if (extra > 0 && !cobradoPlanta && !nc.PLANTA) avisos.push('pasó las horas libres en planta');
         if (gasCobrar && !cobradoGas && !nc.GASIFICADO) avisos.push('pasó las ' + self.LIBRES_GASIFICADO + ' h libres del gasificado (inicio gasificado → salida puerto)');
@@ -475,9 +481,13 @@ const FormDatosViaje = {
         $('dvScTotal').textContent = t > 0 ? 'Total: ' + $('dvScMoneda').value + ' ' + t.toFixed(2) : '';
       };
       const preparar = function (m) {
+        if (m === 'OTRO_MENU') m = 'OTRO SOBRECOSTO';
         $('dvScMotivo').value = m;
-        $('dvScCantLbl').textContent = m === 'PERNOCTE' ? 'Noches' : 'Horas';
-        $('dvScPrecioLbl').textContent = m === 'PERNOCTE' ? 'Tarifa por noche (con IGV)' : 'Tarifa por hora (con IGV)';
+        const uni = SC_UNI[m] || ['Cantidad', 'Precio unitario (con IGV)'];
+        $('dvScCantLbl').textContent = uni[0];
+        $('dvScPrecioLbl').textContent = uni[1];
+        $('dvScConceptoCampo').style.display = m === 'OTRO SOBRECOSTO' ? '' : 'none';
+        if (m !== 'OTRO SOBRECOSTO') $('dvScConcepto').value = '';
         if (m === 'HORAS EXTRAS PLANTA') { $('dvScCant').value = ctx.extra > 0 ? ctx.extra : ''; $('dvScObs').value = ctx.extra > 0 ? self._textoCobro(cita, ctx.lleP, ctx.salP, ctx.cb, libres) : ''; }
         else if (m === 'HORAS EXTRAS PUERTO' && esGas) { $('dvScCant').value = ctx.gasCobrar > 0 ? ctx.gasCobrar : ''; $('dvScObs').value = ctx.enGasPu !== null ? ('Gasificado ' + self._fh(ctx.gIni) + ' → ' + self._fh(ctx.gFin) + ' · salida puerto ' + self._fh(ctx.salPu) + ' · ' + ctx.enGasPu.toFixed(2) + ' h (inicio gasificado → salida puerto) − ' + self.LIBRES_GASIFICADO + ' h libres') : ''; }
         else if (m === 'HORAS EXTRAS PUERTO') { $('dvScCant').value = ctx.extraPu > 0 ? ctx.extraPu : ''; $('dvScObs').value = ctx.enPu !== null ? ('Cola puerto ' + self._fh(ctx.cola) + ' · salida ' + self._fh(ctx.salPu) + ' · ' + ctx.enPu.toFixed(2) + ' h en puerto − ' + self.LIBRES_PUERTO + ' h libres') : ''; }
@@ -529,6 +539,11 @@ const FormDatosViaje = {
       $('dvScCancelar').addEventListener('click', () => { $('dvFormSc').style.display = 'none'; });
       protegerClic($('dvScGrabar'), async function () {
         const d = { fila: filaServicio, tipo: $('dvScMotivo').value, cantidad: Number($('dvScCant').value), precio: Number($('dvScPrecio').value), moneda: $('dvScMoneda').value, observacion: $('dvScObs').value };
+        if (d.tipo === 'OTRO SOBRECOSTO') {
+          const con = $('dvScConcepto').value.trim().toUpperCase().replace(/\s*·\s*/g, ' ');
+          if (!con) { mostrarMensaje('Escribe el concepto del sobrecosto (sale en la factura).', 'error'); return; }
+          d.observacion = con + (d.observacion.trim() ? ' · ' + d.observacion.trim() : '');
+        }
         if (!(d.cantidad > 0)) { mostrarMensaje('Ingrese la cantidad.', 'error'); return; }
         if (!(d.precio > 0)) { mostrarMensaje('Ingrese la tarifa.', 'error'); return; }
         // Primero se graban los tiempos escritos (si no, al volver a la lista se perdían, p. ej. las horas del gasificado)
@@ -556,7 +571,8 @@ const FormDatosViaje = {
         const gasH = esGas ? ctx.enGas : null;
         const extraPu = ctx.extraPu;
         const MOTL = { 'HORAS EXTRAS PLANTA': 'Horas extras en planta', 'H.E. PLANTA F.': 'Horas extras en planta', 'HORAS EXTRAS PUERTO': 'Horas extras en puerto', 'H.E. PUERTO F.': 'Horas extras en puerto',
-          'GASIFICADO': 'Gasificado', 'GASIFICADO F.': 'Gasificado', 'REPROGRAMACION': 'Reprogramación de posicionamiento', 'REPROG. F.': 'Reprogramación de posicionamiento', 'PERNOCTE': 'Pernocte', 'PERNOCTE F.': 'Pernocte', 'SOBREESTADIA': 'Sobreestadía', 'SOBREEST. F.': 'Sobreestadía' };
+          'GASIFICADO': 'Gasificado', 'GASIFICADO F.': 'Gasificado', 'REPROGRAMACION': 'Reprogramación de posicionamiento', 'REPROG. F.': 'Reprogramación de posicionamiento', 'PERNOCTE': 'Pernocte', 'PERNOCTE F.': 'Pernocte', 'SOBREESTADIA': 'Sobreestadía', 'SOBREEST. F.': 'Sobreestadía',
+          'FALSO FLETE': 'Falso flete', 'FALSO FLETE F.': 'Falso flete', 'PUNTO ADICIONAL': 'Punto adicional', 'PUNTO ADICIONAL F.': 'Punto adicional', 'FALTA NOMBRADA': 'Falta nombrada', 'FALTA NOMBRADA F.': 'Falta nombrada', 'OTRO SOBRECOSTO': 'Otro sobrecosto', 'OTRO SOBRECOSTO F.': 'Otro sobrecosto' };
         const unidad = tp => /PERNOCTE|SOBREEST/.test(tp) ? ' día(s)' : (/HORAS|H\.E\.|GASIF/.test(tp) ? ' h' : '');
         // 1) Detalle del sobrecosto (primera parte del correo)
         const sc = f._sc || [];
