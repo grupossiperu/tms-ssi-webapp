@@ -47,36 +47,60 @@ function _desempacar(r) {
  * Llama a una acción del backend (Code.gs -> ACCIONES[accion]).
  * Devuelve una Promise con la respuesta ya parseada (JSON).
  */
+// 05/12/2026: acciones que solo leen (se pueden reintentar sin riesgo de duplicar).
+function _esConsulta(accion) {
+  return /^(listar|obtener|cargar|filtrar|buscar|datos|reporte|resultados|tipoCambio|validar|sesionInfo|usuariosListar|usuariosSolicitudes|cobranzaDatos|consolidadoExportar|noFacturableListar|tramosDatos|borrarServicioInfo|sobrecostosListar|sobrecostoHistorial|acarreoListar|qrListar|qrVer|miServicio|misDocumentos|liqDatos|liqHistorial|liqMia|descuentosListar|contratosListar|polizasListar|repsolDiarioUltimo|repsolCredito|repsolListar|nvListar|cierreListar|cierreDatos|inc(Config|MisReportes|Tablero|Foto)$|mt(Datos|Kardex|Historial|ControlMant$|RegistrosDia|LecturaEnFecha|CorrDatos)|botChats|liquidacionConductores)/.test(String(accion || ''));
+}
+
 async function llamarBackend(accion, datos) {
   if (!CONFIG_APP.API_URL || CONFIG_APP.API_URL.indexOf('PEGA_AQUI') !== -1) {
     mostrarMensaje('El backend todavía no está conectado. Configura CONFIG_APP.API_URL en app.js con la URL de tu Web App de Apps Script.', 'error');
     throw new Error('API_URL no configurada');
   }
 
-  // 04/12/2026: si el servidor rechaza la petición (muchas a la vez → "Failed to fetch"),
-  // se reintenta hasta 2 veces (a los 1.5 s y 3 s) antes de mostrar el error.
+  // 05/12/2026: límite de espera de 60 s por intento (antes, si el servidor no contestaba, la ventana
+  // quedaba "Cargando…" para siempre). Consultas: 1 reintento tras el límite. Grabaciones: sin reintento
+  // tras el límite (pudo grabarse y solo perderse la respuesta).
   const cuerpo = JSON.stringify({ accion: accion, datos: datos || {}, token: Sesion.token(), amVer: window.__amVer || '', pk: 1 });
-  let respuesta = null;
+  const esConsulta = _esConsulta(accion);
+  const LIMITE = 60000;
+  let respuesta = null, texto = null, porLimite = false, limites = 0;
   for (let intento = 0; intento < 3; intento++) {
     if (intento) await new Promise(function (ok) { setTimeout(ok, intento * 1500); });
+    const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const reloj = ctl ? setTimeout(function () { ctl.abort(); }, LIMITE) : null;
+    porLimite = false;
     try {
       respuesta = await fetch(CONFIG_APP.API_URL, {
         method: 'POST',
         // text/plain evita que el navegador dispare un preflight OPTIONS,
         // que los Web Apps de Apps Script no responden.
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: cuerpo
+        body: cuerpo,
+        signal: ctl ? ctl.signal : undefined
       });
-      if (respuesta.ok) break;
-    } catch (e) { respuesta = null; }
+      if (respuesta.ok) { texto = await respuesta.text(); if (reloj) clearTimeout(reloj); break; }
+    } catch (e) {
+      respuesta = null;
+      porLimite = !!(ctl && ctl.signal.aborted);
+    }
+    if (reloj) clearTimeout(reloj);
+    if (porLimite) {
+      limites++;
+      if (!esConsulta) {
+        throw new Error('El servidor no respondió en 60 segundos (' + accion + '). Puede que SÍ se haya grabado: revisa antes de volver a intentarlo.');
+      }
+      if (limites >= 2) break;
+    }
   }
 
-  if (!respuesta || !respuesta.ok) {
-    throw new Error('El servidor está ocupado o no hubo conexión (' + accion + '). Intente de nuevo en unos segundos.');
+  if (!respuesta || !respuesta.ok || texto === null) {
+    throw new Error(porLimite
+      ? 'El servidor no respondió (' + accion + '). Intente de nuevo en unos segundos.'
+      : 'El servidor está ocupado o no hubo conexión (' + accion + '). Intente de nuevo en unos segundos.');
   }
 
   // Si Apps Script responde una página HTML de error (cuota, timeout), json() falla sin explicar nada.
-  const texto = await respuesta.text();
   let r;
   try {
     r = _desempacar(JSON.parse(texto));
