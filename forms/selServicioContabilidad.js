@@ -28,6 +28,7 @@ const FormSelServicioContabilidad = {
         <div class="campo"><label>Conductor</label><div id="msConductor"></div></div>
         <div class="campo"><label>Cliente</label><div id="msCliente"></div></div>
         <div class="campo"><label>Planta (packing)</label><div id="msPacking"></div></div>
+        <div class="campo"><label>Destino</label><div id="msDestino"></div></div>
         <div class="campo"><label>Booking</label>
           <input type="text" id="filtroBooking" placeholder="Escriba el booking" autocomplete="off">
         </div>
@@ -243,6 +244,13 @@ const FormSelServicioContabilidad = {
     const msConductor = crearMultiSelect(raiz.querySelector('#msConductor'), { textoTodos: 'Todos', onChange: refiltrar });
     const msCliente = crearMultiSelect(raiz.querySelector('#msCliente'), { textoTodos: 'Todos', onChange: refiltrar });
     const msPacking = crearMultiSelect(raiz.querySelector('#msPacking'), { textoTodos: 'Todas', onChange: refiltrar });
+    const msDestino = crearMultiSelect(raiz.querySelector('#msDestino'), { textoTodos: 'Todos', onChange: refiltrar });
+    // 10/12/2026: destinos del servicio = DESTINO 1 + destinos adicionales (DESTINO 2 "A / B")
+    const destinosDe = function (f) {
+      const d2 = mayus(f['DESTINO 2']);
+      return [mayus(f['DESTINO 1'])].concat(d2 && d2 !== '-' ? d2.split('/').map(x => x.trim()) : [])
+        .filter(v => v !== '' && v !== '-');
+    };
     msEstado.setOpciones(self.ESTADOS);
     // Ordenar por columna: clic en el encabezado (asc → desc → orden normal)
     self._ordenCol = null; self._ordenDir = 1;
@@ -273,6 +281,7 @@ const FormSelServicioContabilidad = {
       msConductor.setOpciones(unicos(self._filasCache, 'CONDUCTOR'));
       msCliente.setOpciones(unicos(self._filasCache, 'CLIENTE PARA FACTURACIÓN'));
       msPacking.setOpciones(unicos(self._filasCache, 'PACKING'));
+      msDestino.setOpciones(Array.from(new Set([].concat.apply([], self._filasCache.map(destinosDe)))).sort((a, b) => a.localeCompare(b, 'es')));
       const estadosEnDatos = unicos(self._filasCache, 'ESTADO').filter(e => self.ESTADOS.indexOf(e) === -1);
       msEstado.setOpciones(self.ESTADOS.concat(estadosEnDatos));
 
@@ -280,7 +289,8 @@ const FormSelServicioContabilidad = {
         return msEstado.cumple(estadoDe(f)) &&
           msConductor.cumple(mayus(f['CONDUCTOR'])) &&
           msCliente.cumple(mayus(f['CLIENTE PARA FACTURACIÓN'])) &&
-          msPacking.cumple(mayus(f['PACKING']));
+          msPacking.cumple(mayus(f['PACKING'])) &&
+          (destinosDe(f).length ? destinosDe(f) : ['']).some(d => msDestino.cumple(d));
       });
 
       const booking = raiz.querySelector('#filtroBooking').value.trim().toUpperCase();
@@ -436,7 +446,7 @@ const FormSelServicioContabilidad = {
     });
 
     raiz.querySelector('#btnBorrarFiltro').addEventListener('click', function () {
-      msEstado.limpiar(); msConductor.limpiar(); msCliente.limpiar(); msPacking.limpiar();
+      msEstado.limpiar(); msConductor.limpiar(); msCliente.limpiar(); msPacking.limpiar(); msDestino.limpiar();
       raiz.querySelector('#filtroDesde').value = '';
       raiz.querySelector('#filtroHasta').value = '';
       raiz.querySelector('#filtroDatos').value = '';

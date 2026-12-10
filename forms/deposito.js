@@ -98,6 +98,7 @@ const FormDeposito = {
           <div class="campo"><label>Cliente</label><div id="depMsCliente"></div></div>
           <div class="campo"><label>Conductor</label><div id="depMsConductor"></div></div>
           <div class="campo"><label>Estado de la unidad</label><div id="depMsEstado"></div></div>
+          <div class="campo"><label>Destino</label><div id="depMsDestino"></div></div>
           <div class="campo"><label>Booking</label><input type="text" id="depBooking" placeholder="Escriba el BK" autocomplete="off"></div>
           <div class="campo"><label>Depositado</label>
             <select id="depEstadoCheck">
@@ -292,8 +293,16 @@ const FormDeposito = {
     const msCliente = crearMultiSelect(raiz.querySelector('#depMsCliente'), { onChange: function () { pintarServicios(); } });
     const msConductor = crearMultiSelect(raiz.querySelector('#depMsConductor'), { onChange: function () { pintarServicios(); } });
     const msEstado = crearMultiSelect(raiz.querySelector('#depMsEstado'), { onChange: function () { pintarServicios(); } });
+    const msDestino = crearMultiSelect(raiz.querySelector('#depMsDestino'), { onChange: function () { pintarServicios(); } });
+    // 10/12/2026: destinos del servicio = DESTINO 1 + destinos adicionales (DESTINO 2 "A / B")
+    const destinosDe = function (f) {
+      const d2 = mayus(f['DESTINO 2']);
+      return [mayus(f['DESTINO 1'])].concat(d2 && d2 !== '-' ? d2.split('/').map(x => x.trim()) : [])
+        .filter(v => v !== '' && v !== '-');
+    };
 
     const pintarServicios = function () {
+      msDestino.setOpciones(Array.from(new Set([].concat.apply([], servicios.map(destinosDe)))).sort((a, b) => a.localeCompare(b, 'es')));
       msCliente.setOpciones(unicos(servicios, f => mayus(f['CLIENTE PARA FACTURACIÓN'])));
       msConductor.setOpciones(unicos(servicios, f => mayus(f['CONDUCTOR'])));
       msEstado.setOpciones(unicos(servicios, f => mayus(f['ESTADO']) || 'PROGRAMADO'));
@@ -315,6 +324,8 @@ const FormDeposito = {
         if (!msCliente.cumple(mayus(f['CLIENTE PARA FACTURACIÓN']))) return false;
         if (!msConductor.cumple(mayus(f['CONDUCTOR']))) return false;
         if (!msEstado.cumple(mayus(f['ESTADO']) || 'PROGRAMADO')) return false;
+        const dst = destinosDe(f);
+        if (!(dst.length ? dst : ['']).some(d => msDestino.cumple(d))) return false;
         if (booking && mayus(f['BOOKING']).indexOf(booking) === -1) return false;
         const dep = esVerdadero(f['DEPOSITADO']);
         if (check === 'si' && !dep) return false;
@@ -420,7 +431,7 @@ const FormDeposito = {
       esperaBk = setTimeout(pintarServicios, 250);
     });
     raiz.querySelector('#depBorrar').addEventListener('click', function () {
-      msCliente.limpiar(); msConductor.limpiar(); msEstado.limpiar();
+      msCliente.limpiar(); msConductor.limpiar(); msEstado.limpiar(); msDestino.limpiar();
       ['depDesde', 'depHasta', 'depBooking', 'depEstadoCheck', 'depFiltroAdic'].forEach(function (id) { raiz.querySelector('#' + id).value = ''; });
       cargarTodo();
     });
