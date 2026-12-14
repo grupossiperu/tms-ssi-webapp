@@ -42,6 +42,10 @@ const FormLiquidacionConductores = {
         .lq-res span { display:block; font-size:.66rem; font-weight:700; color:#64748b; text-transform:uppercase; }
         .lq-res b { font-size:1.05rem; color:#1c3a5e; } .lq-res .bono { border-left-color:#f59e0b; background:#fff7ed; } .lq-res .bono b { color:#b45309; }
         .lq-mot { display:block; font-size:.6rem; color:#64748b; }
+        .lq-t tr.lq-revisado td { background:#ecfdf5 !important; }
+        .lq-rev { display:inline-flex; align-items:center; gap:3px; margin-top:3px; font-size:.58rem; font-weight:700; color:#166534; cursor:pointer; white-space:nowrap; }
+        .lq-rev input { margin:0; width:12px; height:12px; cursor:pointer; } .lq-rev.on { cursor:help; }
+        .lq-revn { display:block; font-size:.58rem; font-weight:700; color:#64748b; } .lq-revn.tot { color:#166534; }
         .lq-lnk { display:flex; flex-wrap:wrap; gap:2px; margin-top:2px; } .lq-lnk .lq-btn { margin:0; padding:1px 4px; font-size:.56rem; }
         .lq-mod { display:block; font-size:.58rem; color:#7c3aed; font-weight:700; }
         .lq-pto { color:#d97706; font-size:.7rem; margin-left:2px; cursor:help; }
@@ -93,6 +97,7 @@ const FormLiquidacionConductores = {
           <option value="DEPOSITADO">Depositados</option><option value="">Todos</option></select></div>
         <div class="campo" style="min-width:230px"><label>Conductor</label><select id="lqCond"><option value="">Todos (resumen)</option></select></div>
         <div class="campo"><label>Placa</label><div id="msLqPlaca"></div></div>
+        <div class="campo" style="min-width:120px" title="Marca de control: viajes que ya revisaste"><label>Revisión</label><select id="lqRev"><option value="">Todos</option><option value="NO">Sin revisar</option><option value="SI">Revisados</option></select></div>
         <div class="campo" title="Las liquidaciones sin depositar y los viajes sin liquidar de quincenas anteriores (desde esta) se arrastran a la quincena que estés viendo"><label>Arrastrar pendientes desde</label><select id="lqDesde"></select></div>
         <button class="boton-secundario" id="lqBorrar" type="button">Borrar filtros</button>
         <button class="boton-secundario" id="lqHist" type="button">Historial de cambios</button>
@@ -108,9 +113,9 @@ const FormLiquidacionConductores = {
       self._raiz = raiz;
       const $ = id => raiz.querySelector('#' + id);
       self._msPlaca = crearMultiSelect($('msLqPlaca'), { onChange: () => self._pintar() });
-      ['lqCond', 'lqQuin', 'lqEst'].forEach(id => $(id).addEventListener('change', () => self._pintar()));
+      ['lqCond', 'lqQuin', 'lqEst', 'lqRev'].forEach(id => $(id).addEventListener('change', () => self._pintar()));
       $('lqDesde').addEventListener('change', function () { self._desdeQ = this.value; try { localStorage.setItem('tms_lq_desde', this.value); } catch (e) { /* sin almacenamiento */ } self._pintar(); });
-      $('lqBorrar').addEventListener('click', function () { $('lqCond').value = ''; $('lqEst').value = 'PENDIENTE'; $('lqQuin').value = ''; self._msPlaca.limpiar(); self._pintar(); });
+      $('lqBorrar').addEventListener('click', function () { $('lqCond').value = ''; $('lqEst').value = 'PENDIENTE'; $('lqQuin').value = ''; $('lqRev').value = ''; self._msPlaca.limpiar(); self._pintar(); });
       $('lqCerrar').addEventListener('click', cerrarPanel);
       $('lqCopiar').addEventListener('click', () => self._copiar());
       $('lqImprimir').addEventListener('click', () => self._imprimir());
@@ -123,7 +128,7 @@ const FormLiquidacionConductores = {
   _cargar: async function (primera) {
     const self = this, $ = id => self._raiz.querySelector('#' + id);
     if (primera) $('lqCuerpo').textContent = 'Cargando…';
-    const resp = await Promise.all([llamarBackend('liqDatos', {}), llamarBackend('descuentosListar', {}).catch(() => null), llamarBackend('liqHistorial', {}).catch(() => null)]);
+    const resp = await Promise.all([llamarBackend('liqDatos', {}), llamarBackend('descuentosListar', {}).catch(() => null), llamarBackend('liqHistorial', {}).catch(() => null), llamarBackend('liqRevisados', {}).catch(() => null)]);
     const r = resp[0];
     if (!respuestaValida(r)) { $('lqCuerpo').textContent = (r && r.mensaje) || 'No se pudo cargar.'; return; }
     // v120: descuentos al conductor por quincena (conductor|quincena → cuotas)
@@ -131,6 +136,7 @@ const FormLiquidacionConductores = {
     // 16/11: descuentos completos (saldo por descuento) y correcciones por viaje (antes → después)
     self._descItems = (resp[1] && resp[1].ok) ? resp[1].items || [] : [];
     self._tcHoy = (resp[1] && resp[1].ok) ? resp[1].tcHoy || null : null;
+    self._rev = (resp[3] && resp[3].ok) ? resp[3].items || {} : (self._rev || {});
     self._corr = self._armarCorr(resp[2] && resp[2].ok ? resp[2].filas || [] : []);
     self._puede = !!r.puedeEditar;
     self._liqs = r.liquidaciones || [];
@@ -269,11 +275,26 @@ const FormLiquidacionConductores = {
     const fin = new Date(Number(m[1]), Number(m[2]), 0).getDate();
     return (m[3] === 'Q1' ? '01 al 15' : '16 al ' + fin) + ' ' + mes + ' ' + m[1];
   },
-  _vis: function () {
+  _vis: function (sinRev) {
     const $ = id => this._raiz.querySelector('#' + id);
     const c = $('lqCond').value, q = $('lqQuin').value, e = $('lqEst').value;
-    return this._filas.filter(f => (!c || f.conductor === c) && (!q || f.quincena === q) && (!e || f.liqEstado === e) && this._msPlaca.cumple(f.placa))
+    const rv = sinRev || !$('lqRev') ? '' : $('lqRev').value;
+    return this._filas.filter(f => (!c || f.conductor === c) && (!q || f.quincena === q) && (!e || f.liqEstado === e) && this._msPlaca.cumple(f.placa) &&
+      (!rv || (rv === 'SI') === !!this._revDe(f.clave)))
       .sort((a, b) => String(a.conductor).localeCompare(String(b.conductor)) || String(a.fecha).localeCompare(String(b.fecha)));
+  },
+  /** 14/12 (v145): marca "Revisado" por viaje (hoja LIQ_REVISADOS). */
+  _revDe: function (clave) { return (this._rev || {})[String(clave || '').toUpperCase()] || null; },
+  _marcarRev: async function (clave, si, chk) {
+    const self = this;
+    if (chk) chk.disabled = true;
+    let r = null;
+    try { r = await llamarBackend('liqMarcarRevisado', { claves: [clave], revisado: si }); } catch (e) { r = null; }
+    if (!r || !r.ok) { if (chk) { chk.checked = !si; chk.disabled = false; } mostrarMensaje((r && r.mensaje) || 'No se pudo guardar la marca de revisado.', 'error'); return; }
+    self._rev = self._rev || {};
+    const k = String(clave).toUpperCase();
+    if (si) self._rev[k] = { por: r.por, fecha: r.fecha }; else delete self._rev[k];
+    self._pintar();
   },
   _suma: function (lista) {
     return lista.reduce(function (a, f) {
@@ -412,7 +433,7 @@ const FormLiquidacionConductores = {
         '<div class="bono"><span>Total a pagar ahora</span><b>S/ ' + self._m(estaQ + totA) + '</b></div></div></div>';
     }
     // Acciones: liquidar la quincena (pendientes)
-    const pend = vis.filter(f => f.liqEstado === 'PENDIENTE');
+    const pend = self._vis(true).filter(f => f.liqEstado === 'PENDIENTE');
     if (self._puede && pend.length) {
       const qs = Array.from(new Set(pend.map(f => f.quincena))).sort();
       h += '<div class="lq-acc">' + qs.map(q => '<button class="boton-primario" data-liq="' + q + '">Liquidar quincena ' + self._qTxt(q) + ' (' + pend.filter(f => f.quincena === q).length + ' viajes)</button>').join('') + '</div>';
@@ -452,6 +473,7 @@ const FormLiquidacionConductores = {
     $('lqCuerpo').querySelectorAll('[data-adesc]').forEach(b => b.addEventListener('click', () => { const p = b.dataset.adesc.split('||'); self._dlgAplicarDesc(p[0], p[1]); }));
     $('lqCuerpo').querySelectorAll('[data-reab]').forEach(b => b.addEventListener('click', () => self._dlgReabrir(b.dataset.reab)));
     $('lqCuerpo').querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => self._dlgCorregir(b.dataset.edit)));
+    $('lqCuerpo').querySelectorAll('[data-rev]').forEach(c => c.addEventListener('change', () => self._marcarRev(c.dataset.rev, c.checked, c)));
     $('lqCuerpo').querySelectorAll('[data-verviaje]').forEach(b => b.addEventListener('click', () => self._verViaje(b.dataset.verviaje)));
     $('lqCuerpo').querySelectorAll('[data-veracarreo]').forEach(b => b.addEventListener('click', () => self._verAcarreo(b.dataset.veracarreo)));
     $('lqCuerpo').querySelectorAll('[data-irq]').forEach(b => b.addEventListener('click', () => { $('lqQuin').value = b.dataset.irq; $('lqEst').value = ''; self._pintar(); }));
@@ -465,7 +487,7 @@ const FormLiquidacionConductores = {
     vis.forEach(f => { const k = f.conductor + '|' + f.quincena + '|' + (f.liqId || 'P'); (g[k] = g[k] || []).push(f); });
     const filas = Object.keys(g).map(k => {
       const l = g[k]; const s = self._suma(l); const f0 = l[0]; const liq = f0.liqId ? self._liq(f0.liqId) : null;
-      return { conductor: f0.conductor, quincena: f0.quincena, estado: f0.liqEstado, liq: liq, n: s.n, costo: liq ? (liq.gastos || 0) - (s.bono || 0) : s.costo, totalDep: liq ? liq.totalDep : s.totalDep, totalBono: liq ? liq.totalBono : s.totalBono };
+      return { conductor: f0.conductor, quincena: f0.quincena, estado: f0.liqEstado, liq: liq, n: s.n, nRev: l.filter(x => self._revDe(x.clave)).length, costo: liq ? (liq.gastos || 0) - (s.bono || 0) : s.costo, totalDep: liq ? liq.totalDep : s.totalDep, totalBono: liq ? liq.totalBono : s.totalBono };
     }).sort((a, b) => a.conductor.localeCompare(b.conductor) || String(b.quincena).localeCompare(String(a.quincena)));
     // v120: descuentos por conductor+quincena (una sola vez por grupo conductor|quincena)
     const vistoD = {};
@@ -474,7 +496,7 @@ const FormLiquidacionConductores = {
     // Arrastre: pendientes de quincenas anteriores (se pagan junto con la quincena elegida)
     const arr = self._arrastre($('lqQuin').value);
     const tA = arr.reduce((a, r) => { a.n += r.n; a.p += r.aPagar; return a; }, { n: 0, p: 0 });
-    const filaHtml = r => '<tr class="clic' + (r.arrastre ? ' lq-arr' : '') + '" data-c="' + esc(r.conductor) + '" data-q="' + r.quincena + '"><td class="i"><b>' + esc(r.conductor) + '</b></td><td class="c">' + self._qTxt(r.quincena) + (r.arrastre ? '<span class="lq-tag">de quincena anterior</span>' : '') + '</td><td class="c">' + r.n +
+    const filaHtml = r => '<tr class="clic' + (r.arrastre ? ' lq-arr' : '') + '" data-c="' + esc(r.conductor) + '" data-q="' + r.quincena + '"><td class="i"><b>' + esc(r.conductor) + '</b>' + (r.nRev ? '<span class="lq-revn' + (r.nRev === r.n ? ' tot' : '') + '">✓ ' + r.nRev + '/' + r.n + ' revisados</span>' : '') + '</td><td class="c">' + self._qTxt(r.quincena) + (r.arrastre ? '<span class="lq-tag">de quincena anterior</span>' : '') + '</td><td class="c">' + r.n +
       '</td><td>S/ ' + self._m(r.costo) + '</td><td class="depT">S/ ' + self._m(r.totalDep) + '</td>' + self._bonoTd(r.totalBono) +
       '<td style="color:#b91c1c">' + (r.desc ? '− S/ ' + self._m(r.desc) : '') + '</td>' + self._bonoTd(r.aPagar) +
       '<td class="c"><span class="lq-est ' + r.estado + '">' + (r.estado === 'LIQUIDADO' ? 'POR DEPOSITAR' : r.estado) + '</span>' + (r.liq && r.estado === 'DEPOSITADO' ? '<span class="lq-mot">' + esc(r.liq.fechaDep || '') + ' · op. ' + esc(r.liq.operacion || '') + '</span>' : '') + '</td>' +
@@ -530,7 +552,8 @@ const FormLiquidacionConductores = {
       const cr = self._corrDe(f.clave);
       const nC = cr ? cr.lista.length : 0;
       const condCel = esc(f.conductor) + (!paraCorreo && nC ? ' <a href="#" class="lq-ncorr" data-vercorr="' + esc(f.clave) + '" title="Ver las correcciones de este viaje">✎ ' + nC + (nC === 1 ? ' cambio' : ' cambios') + '</a>' : '');
-      h += '<tr>' + td(condCel, 'left') + td(esc(f.placa), 'center') + td(esc(f.destino), 'left') + td(self._celdaBk(f, paraCorreo), 'left') + td(esc(f.producto || ''), 'left') + td(self._f(f.fecha), 'center') + tdc(f, 'nroViatico', esc(f.nroViatico), 'center') +
+      const rev = conAcc ? self._revDe(f.clave) : null;
+      h += '<tr' + (rev ? ' class="lq-revisado"' : '') + '>' + td(condCel, 'left') + td(esc(f.placa), 'center') + td(esc(f.destino), 'left') + td(self._celdaBk(f, paraCorreo), 'left') + td(esc(f.producto || ''), 'left') + td(self._f(f.fecha), 'center') + tdc(f, 'nroViatico', esc(f.nroViatico), 'center') +
         td(g(f.glTracto), 'right', 'gl') + td(g(f.glGenset), 'right', 'gl') +
         tdc(f, 'peajes', m(f.peajes), 'right') + tdc(f, 'viatico', m(f.viatico), 'right') + tdc(f, 'llanta', m(f.llanta), 'right') + tdc(f, 'cochera', m(f.cochera), 'right') + tdc(f, 'lavado', m(f.lavado), 'right') +
         tdc(f, 'otros', m(f.otros) + (f.otros && f.motivoOtros ? (paraCorreo ? '<br><span style="font-size:8pt;color:#555">' + esc(f.motivoOtros) + '</span>' : '<span class="lq-mot">' + esc(f.motivoOtros) + '</span>') : ''), 'right') +
@@ -538,7 +561,9 @@ const FormLiquidacionConductores = {
         tdc(f, 'depositado', m(f.depositado), 'right', 'dep') + td(m(f.extras), 'right', 'dep') + tdc(f, 'totalDep', self._m(f.totalDep), 'right', 'depT', 'font-weight:bold;background:#e6f2dc') +
         tdc(f, 'totalBono', 'S/ ' + self._m(b), 'right', b > 0 ? 'bono' : 'neg', 'color:#b45309;font-weight:bold;background:#fff3e0') +
         (conAcc ? '<td class="c"><span class="lq-est ' + f.liqEstado + '">' + (f.liqEstado === 'LIQUIDADO' ? 'POR DEPOSITAR' : f.liqEstado) + '</span>' +
-          (self._puede && f.liqEstado === 'PENDIENTE' ? '<br><button class="lq-btn" data-edit="' + esc(f.clave) + '">✎ Corregir</button>' : '') + '</td>' : '') + '</tr>';
+          (self._puede && f.liqEstado === 'PENDIENTE' ? '<br><button class="lq-btn" data-edit="' + esc(f.clave) + '">✎ Corregir</button>' : '') +
+          (self._puede ? '<label class="lq-rev" title="' + (rev ? esc('Revisado por ' + rev.por + ' · ' + rev.fecha) : 'Marcar este viaje como revisado') + '"><input type="checkbox" data-rev="' + esc(f.clave) + '"' + (rev ? ' checked' : '') + '> Revisado</label>'
+            : (rev ? '<span class="lq-rev on" title="' + esc(rev.por + ' · ' + rev.fecha) + '">✓ Revisado</span>' : '')) + '</td>' : '') + '</tr>';
     });
     if (!vis.length) h += '<tr><td colspan="' + cols.length + '" style="text-align:center;color:#8b95a1;padding:14px">Sin viajes con estos filtros.</td></tr>';
     const tf = function (v, al) { return paraCorreo ? '<td ' + st.td(al || 'right', 'font-weight:bold;background:#e9eef5') + '>' + v + '</td>' : '<td>' + v + '</td>'; };
