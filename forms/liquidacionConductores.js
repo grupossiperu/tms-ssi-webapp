@@ -42,6 +42,7 @@ const FormLiquidacionConductores = {
         .lq-res span { display:block; font-size:.66rem; font-weight:700; color:#64748b; text-transform:uppercase; }
         .lq-res b { font-size:1.05rem; color:#1c3a5e; } .lq-res .bono { border-left-color:#f59e0b; background:#fff7ed; } .lq-res .bono b { color:#b45309; }
         .lq-mot { display:block; font-size:.6rem; color:#64748b; }
+        .lq-lnk { display:flex; flex-wrap:wrap; gap:2px; margin-top:2px; } .lq-lnk .lq-btn { margin:0; padding:1px 4px; font-size:.56rem; }
         .lq-mod { display:block; font-size:.58rem; color:#7c3aed; font-weight:700; }
         .lq-pto { color:#d97706; font-size:.7rem; margin-left:2px; cursor:help; }
         .lq-ncorr { display:inline-block; margin-top:2px; background:#fef3c7; color:#92400e; border-radius:6px; padding:0 6px; font-size:.62rem; font-weight:700; text-decoration:none; white-space:nowrap; }
@@ -160,7 +161,75 @@ const FormLiquidacionConductores = {
       $('lqQuin').value = p || '';
       self._msPlaca.setOpciones(Array.from(new Set(self._filas.map(f => f.placa).filter(Boolean))).sort());
     } else if (selQ && quins.indexOf(selQ) >= 0) $('lqQuin').value = selQ;
+    self._ponerBk();
     self._pintar();
+    // 14/12: booking de cada viaje (desde la lista de servicios del Acarreo; no bloquea la carga)
+    if (!self._srvPorCod) self._cargarServicios();
+  },
+
+  /** 14/12: código del servicio (sin -T<n> de tramos) → servicio de SERVICIOS (booking, tipo de carga, etc.). */
+  _codBase: function (clave) { return String(clave || '').toUpperCase().replace(/-T\d+$/, '').trim(); },
+  _cargarServicios: async function () {
+    const self = this;
+    try {
+      const r = await llamarBackend('listarServiciosPendientes', {});
+      const L = Array.isArray(r) ? r : (r && (r.servicios || r.datos || r.filas)) || [];
+      const m = {};
+      L.forEach(s => { const c = String(s['CODIGO SERVICIO'] || '').toUpperCase().trim(); if (c) m[c] = s; });
+      self._srvPorCod = m;
+    } catch (e) { self._srvPorCod = self._srvPorCod || {}; return; }
+    self._ponerBk();
+    if (self._raiz && self._raiz.isConnected) self._pintar();
+  },
+  _ponerBk: function () {
+    const m = this._srvPorCod; if (!m) return;
+    (this._filas || []).forEach(f => { const s = m[this._codBase(f.clave)]; f.bk = s ? String(s['BOOKING'] || '').trim() : ''; });
+  },
+  /** Celda BK / código con botones Viaje (seguimiento) y Acarreo (documentos). */
+  _celdaBk: function (f, paraCorreo) {
+    const bk = f.bk || (this._srvPorCod ? '' : '…');
+    if (paraCorreo) return esc(bk) + (f.clave ? '<br><span style="font-size:8pt;color:#555">' + esc(f.clave) + '</span>' : '');
+    const cod = this._codBase(f.clave);
+    const tieneSrv = !!(this._srvPorCod && this._srvPorCod[cod]);
+    return '<b>' + esc(bk || '—') + '</b><span class="lq-mot">' + esc(f.clave || '') + '</span>' +
+      (tieneSrv ? '<span class="lq-lnk"><button type="button" class="lq-btn" data-verviaje="' + esc(cod) + '" title="Ver el seguimiento del viaje (horas, tiempos y sobrecostos)">🚚 Viaje</button>' +
+        '<button type="button" class="lq-btn" data-veracarreo="' + esc(cod) + '" title="Ver los documentos del acarreo (EIR/Ticket, GRE, GRT)">📎 Acarreo</button></span>' : '');
+  },
+  _verViaje: async function (cod) {
+    const self = this;
+    const btn = self._raiz && self._raiz.querySelector('[data-verviaje="' + cod + '"]');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Abriendo…'; }
+    let filas = null;
+    try { filas = await llamarBackend('listarConSeguimiento', {}); } catch (e) { filas = null; }
+    const L = Array.isArray(filas) ? filas : (filas && (filas.servicios || filas.datos || filas.filas)) || [];
+    const f = L.find(s => String(s['CODIGO SERVICIO'] || '').toUpperCase() === cod);
+    const reactivar = () => { if (btn) { btn.disabled = false; btn.textContent = '🚚 Viaje'; } };
+    if (!f) { reactivar(); mostrarMensaje('No se encontró el seguimiento del servicio ' + cod + '.', 'error'); return; }
+    // Se guarda la pantalla de la liquidación y se vuelve a ella con "Volver a la lista"
+    const cuerpo = document.getElementById('cuerpo-panel');
+    const tit = document.querySelector('.panel-header h2');
+    const titulo = tit ? tit.textContent : 'Liquidación de conductores';
+    const guardado = document.createDocumentFragment();
+    while (cuerpo.firstChild) guardado.appendChild(cuerpo.firstChild);
+    cuerpo.innerHTML = '<div style="padding:40px;text-align:center;color:#64748b">Cargando el seguimiento del viaje…</div>';
+    const ov = document.getElementById('overlay-panel');
+    FormDatosViaje._alVolver = function () {
+      // Si entretanto se cerró la liquidación y se abrió otra ventana, no se restaura nada
+      if (document.getElementById('overlay-panel') !== ov) return false;
+      const c = document.getElementById('cuerpo-panel'); if (!c) return false;
+      document.querySelector('.panel-header h2').textContent = titulo;
+      c.innerHTML = ''; c.appendChild(guardado); reactivar();
+      _refrescarSnapshotFormulario();
+    };
+    FormDatosViaje._alVolverOv = ov;
+    try { await FormDatosViaje._abrirSeguimiento(f._fila, f); }
+    catch (e) { FormDatosViaje._alVolver(); FormDatosViaje._alVolver = null; mostrarMensaje('No se pudo abrir el seguimiento.', 'error'); }
+  },
+  _verAcarreo: async function (cod) {
+    const s = (this._srvPorCod || {})[cod];
+    if (!s || typeof FormAcarreoDocs === 'undefined') { mostrarMensaje('No se encontró el servicio ' + cod + '.', 'error'); return; }
+    await FormAcarreoDocs.cargar();
+    FormAcarreoDocs.ver(s);
   },
 
   DESDE_DEFECTO: '2026-10-Q1',
@@ -383,6 +452,8 @@ const FormLiquidacionConductores = {
     $('lqCuerpo').querySelectorAll('[data-adesc]').forEach(b => b.addEventListener('click', () => { const p = b.dataset.adesc.split('||'); self._dlgAplicarDesc(p[0], p[1]); }));
     $('lqCuerpo').querySelectorAll('[data-reab]').forEach(b => b.addEventListener('click', () => self._dlgReabrir(b.dataset.reab)));
     $('lqCuerpo').querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => self._dlgCorregir(b.dataset.edit)));
+    $('lqCuerpo').querySelectorAll('[data-verviaje]').forEach(b => b.addEventListener('click', () => self._verViaje(b.dataset.verviaje)));
+    $('lqCuerpo').querySelectorAll('[data-veracarreo]').forEach(b => b.addEventListener('click', () => self._verAcarreo(b.dataset.veracarreo)));
     $('lqCuerpo').querySelectorAll('[data-irq]').forEach(b => b.addEventListener('click', () => { $('lqQuin').value = b.dataset.irq; $('lqEst').value = ''; self._pintar(); }));
     _refrescarSnapshotFormulario();
   },
@@ -428,7 +499,7 @@ const FormLiquidacionConductores = {
   _tablaHtml: function (vis, paraCorreo) {
     const self = this, t = self._suma(vis);
     const conAcc = !paraCorreo;
-    const cols = ['CONDUCTOR', 'PLACA', 'DESTINO', 'PRODUCTO', 'FECHA DEL SERVICIO', 'N° DE VIÁTICO', 'GL TRACTO', 'GL GENSET', 'PEAJES', 'VIÁTICO', 'LLANTA', 'COCHERA', 'LAVADO', 'OTROS', 'FERIADO', 'DOMINICAL', 'BONO', 'COSTO DEL VIAJE',
+    const cols = ['CONDUCTOR', 'PLACA', 'DESTINO', 'BK / CÓDIGO', 'PRODUCTO', 'FECHA DEL SERVICIO', 'N° DE VIÁTICO', 'GL TRACTO', 'GL GENSET', 'PEAJES', 'VIÁTICO', 'LLANTA', 'COCHERA', 'LAVADO', 'OTROS', 'FERIADO', 'DOMINICAL', 'BONO', 'COSTO DEL VIAJE',
       'MONTO DEPOSITADO', 'DEPÓSITOS ADICIONALES', 'TOTAL DEPÓSITO', 'TOTAL BONO'].concat(conAcc ? ['ESTADO'] : []);
     const st = paraCorreo ? {
       th: 'style="background:#bcd3ee;border:1px solid #7f9cc0;padding:4px 6px;font-family:Calibri,Arial;font-size:10pt;font-weight:bold;text-align:center"',
@@ -437,11 +508,11 @@ const FormLiquidacionConductores = {
       thr: 'style="background:#ffd8a8;border:1px solid #7f9cc0;padding:4px 6px;font-family:Calibri,Arial;font-size:10pt;font-weight:bold;text-align:center"',
       td: function (al, extra) { return 'style="border:1px solid #c9d3df;padding:3px 6px;font-family:Calibri,Arial;font-size:10pt;text-align:' + al + ';' + (extra || '') + '"'; }
     } : null;
-    const th = function (c, i) { const cls = i >= 18 && i <= 20 ? 'dep' : i === 21 ? 'res' : i === 6 || i === 7 ? 'gl' : ''; return paraCorreo ? '<th ' + (cls === 'dep' ? st.thd : cls === 'res' ? st.thr : cls === 'gl' ? st.thg : st.th) + '>' + c + '</th>' : '<th class="' + cls + '">' + c + '</th>'; };
+    const th = function (c, i) { const cls = i >= 19 && i <= 21 ? 'dep' : i === 22 ? 'res' : i === 7 || i === 8 ? 'gl' : ''; return paraCorreo ? '<th ' + (cls === 'dep' ? st.thd : cls === 'res' ? st.thr : cls === 'gl' ? st.thg : st.th) + '>' + c + '</th>' : '<th class="' + cls + '">' + c + '</th>'; };
     const td = function (v, al, cls, extra) { return paraCorreo ? '<td ' + st.td(al, extra) + '>' + v + '</td>' : '<td class="' + (al === 'left' ? 'i ' : al === 'center' ? 'c ' : '') + (cls || '') + '">' + v + '</td>'; };
     const m = n => n ? self._m(n) : '';
     const g = n => n ? self._m(n) : '';
-    let h = paraCorreo ? '<table style="border-collapse:collapse">' : '<table class="lq-t"><colgroup><col style="width:8.5%"><col style="width:4.5%"><col style="width:6.5%"><col style="width:5.5%"><col style="width:5%"><col style="width:4%"><col style="width:3.8%"><col style="width:3.8%"><col><col><col><col><col><col style="width:5.5%"><col><col><col><col><col><col><col><col><col style="width:6.5%"></colgroup>';
+    let h = paraCorreo ? '<table style="border-collapse:collapse">' : '<table class="lq-t"><colgroup><col style="width:7.5%"><col style="width:4%"><col style="width:5.5%"><col style="width:7%"><col style="width:5%"><col style="width:4.5%"><col style="width:4%"><col style="width:3.8%"><col style="width:3.8%"><col><col><col><col><col><col style="width:5.5%"><col><col><col><col><col><col><col><col><col style="width:6.5%"></colgroup>';
     h += '<thead><tr>' + cols.map(th).join('') + '</tr></thead><tbody>';
     // Celda corregida: solo un punto ● con el detalle al pasar el mouse (en copiar/imprimir la celda va normal; el detalle va en el cuadro de correcciones)
     const tdc = function (f, key, txt, al, cls, extra) {
@@ -459,7 +530,7 @@ const FormLiquidacionConductores = {
       const cr = self._corrDe(f.clave);
       const nC = cr ? cr.lista.length : 0;
       const condCel = esc(f.conductor) + (!paraCorreo && nC ? ' <a href="#" class="lq-ncorr" data-vercorr="' + esc(f.clave) + '" title="Ver las correcciones de este viaje">✎ ' + nC + (nC === 1 ? ' cambio' : ' cambios') + '</a>' : '');
-      h += '<tr>' + td(condCel, 'left') + td(esc(f.placa), 'center') + td(esc(f.destino), 'left') + td(esc(f.producto || ''), 'left') + td(self._f(f.fecha), 'center') + tdc(f, 'nroViatico', esc(f.nroViatico), 'center') +
+      h += '<tr>' + td(condCel, 'left') + td(esc(f.placa), 'center') + td(esc(f.destino), 'left') + td(self._celdaBk(f, paraCorreo), 'left') + td(esc(f.producto || ''), 'left') + td(self._f(f.fecha), 'center') + tdc(f, 'nroViatico', esc(f.nroViatico), 'center') +
         td(g(f.glTracto), 'right', 'gl') + td(g(f.glGenset), 'right', 'gl') +
         tdc(f, 'peajes', m(f.peajes), 'right') + tdc(f, 'viatico', m(f.viatico), 'right') + tdc(f, 'llanta', m(f.llanta), 'right') + tdc(f, 'cochera', m(f.cochera), 'right') + tdc(f, 'lavado', m(f.lavado), 'right') +
         tdc(f, 'otros', m(f.otros) + (f.otros && f.motivoOtros ? (paraCorreo ? '<br><span style="font-size:8pt;color:#555">' + esc(f.motivoOtros) + '</span>' : '<span class="lq-mot">' + esc(f.motivoOtros) + '</span>') : ''), 'right') +
@@ -471,7 +542,7 @@ const FormLiquidacionConductores = {
     });
     if (!vis.length) h += '<tr><td colspan="' + cols.length + '" style="text-align:center;color:#8b95a1;padding:14px">Sin viajes con estos filtros.</td></tr>';
     const tf = function (v, al) { return paraCorreo ? '<td ' + st.td(al || 'right', 'font-weight:bold;background:#e9eef5') + '>' + v + '</td>' : '<td>' + v + '</td>'; };
-    h += '</tbody><tfoot><tr>' + (paraCorreo ? '<td colspan="6" ' + st.td('right', 'font-weight:bold;background:#e9eef5') + '>TOTAL (' + (t.n || 0) + ' viajes)</td>' : '<td colspan="6" class="i">TOTAL (' + (t.n || 0) + ' viajes)</td>') +
+    h += '</tbody><tfoot><tr>' + (paraCorreo ? '<td colspan="7" ' + st.td('right', 'font-weight:bold;background:#e9eef5') + '>TOTAL (' + (t.n || 0) + ' viajes)</td>' : '<td colspan="7" class="i">TOTAL (' + (t.n || 0) + ' viajes)</td>') +
       tf(self._m(t.glTracto || 0)) + tf(self._m(t.glGenset || 0)) +
       ['peajes', 'viatico', 'llanta', 'cochera', 'lavado', 'otros', 'feriado', 'dominical', 'bono', 'costo', 'depositado', 'extras', 'totalDep'].map(k => tf(self._m(t[k]))).join('') +
       tf('S/ ' + self._m(t.totalBono)) + (conAcc ? '<td></td>' : '') + '</tr></tfoot></table>';
@@ -490,7 +561,7 @@ const FormLiquidacionConductores = {
     const vis = self._vis();
     if (!vis.length) { mostrarMensaje('No hay viajes para copiar.', 'error'); return; }
     const html = '<p style="font-family:Calibri,Arial;font-size:11pt"><b>' + esc(self._titulo()) + '</b></p>' + self._tablaHtml(vis, true);
-    const txt = vis.map(f => [f.conductor, f.placa, f.destino, f.producto || '', self._f(f.fecha), f.nroViatico, f.glTracto || 0, f.glGenset || 0, f.peajes, f.viatico, f.llanta, f.cochera, f.lavado, f.otros, f.feriado, f.dominical, f.bono,
+    const txt = vis.map(f => [f.conductor, f.placa, f.destino, (f.bk || '') + ' ' + (f.clave || ''), f.producto || '', self._f(f.fecha), f.nroViatico, f.glTracto || 0, f.glGenset || 0, f.peajes, f.viatico, f.llanta, f.cochera, f.lavado, f.otros, f.feriado, f.dominical, f.bono,
       f.costo.toFixed(2), f.depositado, f.extras, f.totalDep.toFixed(2), f.totalBono.toFixed(2)].join('\t')).join('\n');
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([txt], { type: 'text/plain' }) })]);
@@ -509,13 +580,13 @@ const FormLiquidacionConductores = {
   _excel: async function () {
     const self = this, vis = self._vis();
     if (!vis.length) { mostrarMensaje('No hay viajes para exportar.', 'error'); return; }
-    const enc = ['CONDUCTOR', 'PLACA', 'CLIENTE', 'DESTINO', 'PRODUCTO', 'FECHA DEL SERVICIO', 'QUINCENA', 'CÓDIGO', 'N° DE VIÁTICO', 'GL TRACTO', 'GL GENSET', 'PEAJES', 'VIÁTICO', 'LLANTA', 'COCHERA', 'LAVADO', 'OTROS', 'MOTIVO OTROS',
+    const enc = ['CONDUCTOR', 'PLACA', 'CLIENTE', 'DESTINO', 'PRODUCTO', 'FECHA DEL SERVICIO', 'QUINCENA', 'CÓDIGO', 'BOOKING', 'N° DE VIÁTICO', 'GL TRACTO', 'GL GENSET', 'PEAJES', 'VIÁTICO', 'LLANTA', 'COCHERA', 'LAVADO', 'OTROS', 'MOTIVO OTROS',
       'FERIADO', 'DOMINICAL', 'BONO', 'COSTO DEL VIAJE', 'MONTO DEPOSITADO', 'DEPÓSITOS ADICIONALES', 'TOTAL DEPÓSITO', 'TOTAL BONO', 'ESTADO', 'MODIFICADO POR'];
     const n = x => Math.round((Number(x) || 0) * 100) / 100;
-    const filas = vis.map(f => [f.conductor, f.placa, f.cliente, f.destino, f.producto || '', self._f(f.fecha), self._qTxt(f.quincena), f.clave, f.nroViatico, n(f.glTracto), n(f.glGenset), n(f.peajes), n(f.viatico), n(f.llanta), n(f.cochera), n(f.lavado), n(f.otros), f.motivoOtros || '',
+    const filas = vis.map(f => [f.conductor, f.placa, f.cliente, f.destino, f.producto || '', self._f(f.fecha), self._qTxt(f.quincena), f.clave, f.bk || '', f.nroViatico, n(f.glTracto), n(f.glGenset), n(f.peajes), n(f.viatico), n(f.llanta), n(f.cochera), n(f.lavado), n(f.otros), f.motivoOtros || '',
       n(f.feriado), n(f.dominical), n(f.bono), n(f.costo), n(f.depositado), n(f.extras), n(f.totalDep), n(f.totalBono), f.liqEstado === 'LIQUIDADO' ? 'POR DEPOSITAR' : f.liqEstado, f.modPor ? f.modPor + ' ' + (f.modFecha || '') : '']);
     const t = self._suma(vis);
-    filas.push(['TOTAL (' + vis.length + ' viajes)', '', '', '', '', '', '', '', '', n(t.glTracto), n(t.glGenset), n(t.peajes), n(t.viatico), n(t.llanta), n(t.cochera), n(t.lavado), n(t.otros), '', n(t.feriado), n(t.dominical), n(t.bono), n(t.costo), n(t.depositado), n(t.extras), n(t.totalDep), n(t.totalBono), '', '']);
+    filas.push(['TOTAL (' + vis.length + ' viajes)', '', '', '', '', '', '', '', '', '', n(t.glTracto), n(t.glGenset), n(t.peajes), n(t.viatico), n(t.llanta), n(t.cochera), n(t.lavado), n(t.otros), '', n(t.feriado), n(t.dominical), n(t.bono), n(t.costo), n(t.depositado), n(t.extras), n(t.totalDep), n(t.totalBono), '', '']);
     const nombre = 'Liquidacion_' + (self._raiz.querySelector('#lqCond').value || 'conductores').replace(/\s+/g, '_') + '_' + (self._raiz.querySelector('#lqQuin').value || 'todas') + '.xlsx';
     try {
       const X = await self._cargarXlsx();
@@ -923,7 +994,7 @@ Object.assign(FormLiquidacionConductores, {
     /* ---------------- Hoja 1: Liquidaciones ---------------- */
     const ws = wb.addWorksheet('Liquidaciones', { views: [{ showGridLines: false }] });
     ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } };
-    const cols = [['QUINCENA', 15], ['FECHA', 11], ['PLACA', 9], ['CLIENTE', 11], ['DESTINO', 20], ['CÓDIGO', 15], ['N° VIÁTICO', 10], ['KM', 8], ['PEAJES', 10], ['VIÁTICO', 10], ['LLANTA', 9], ['COCHERA', 9],
+    const cols = [['QUINCENA', 15], ['FECHA', 11], ['PLACA', 9], ['CLIENTE', 11], ['DESTINO', 20], ['CÓDIGO / BK', 24], ['N° VIÁTICO', 10], ['KM', 8], ['PEAJES', 10], ['VIÁTICO', 10], ['LLANTA', 9], ['COCHERA', 9],
       ['LAVADO', 9], ['OTROS', 9], ['MOTIVO OTROS', 22], ['FERIADO', 9], ['DOMINICAL', 10], ['BONO', 9], ['COSTO DEL VIAJE', 12], ['MONTO DEPOSITADO', 12], ['DEPÓSITOS ADICIONALES', 12], ['TOTAL DEPÓSITO', 12], ['TOTAL BONO', 12], ['PRODUCTO', 14], ['GL TRACTO', 10], ['GL GENSET', 10], ['ESTADO', 15]];
     const NC = cols.length;
     cols.forEach((c, i) => { ws.getColumn(i + 1).width = c[1]; });
@@ -952,7 +1023,7 @@ Object.assign(FormLiquidacionConductores, {
       hr.height = 28; r++;
       lista.forEach(function (f) {
         const esArr = sel.arrSet && sel.arrSet.has(f);
-        const v = [self._qTxt(f.quincena) + (esArr ? ' (ANTERIOR)' : ''), self._f(f.fecha), f.placa, f.cliente, f.destino, f.clave, f.nroViatico, n2(f.km), n2(f.peajes), n2(f.viatico), n2(f.llanta), n2(f.cochera), n2(f.lavado), n2(f.otros), f.motivoOtros || '',
+        const v = [self._qTxt(f.quincena) + (esArr ? ' (ANTERIOR)' : ''), self._f(f.fecha), f.placa, f.cliente, f.destino, f.clave + (f.bk ? ' · BK ' + f.bk : ''), f.nroViatico, n2(f.km), n2(f.peajes), n2(f.viatico), n2(f.llanta), n2(f.cochera), n2(f.lavado), n2(f.otros), f.motivoOtros || '',
           n2(f.feriado), n2(f.dominical), n2(f.bono), n2(f.costo), n2(f.depositado), n2(f.extras), n2(f.totalDep), n2(f.totalBono), f.producto || '', n2(f.glTracto), n2(f.glGenset), (self._EST_TXT[f.liqEstado] || f.liqEstado) + (f.modPor ? ' · ✎ ' + f.modPor : '')];
         const row = ws.getRow(r);
         v.forEach((x, i) => {
@@ -1097,8 +1168,8 @@ Object.assign(FormLiquidacionConductores, {
   /** Respaldo sin gráficos (si ExcelJS no carga). */
   _excelSimple: async function (sel) {
     const self = this, X = await self._cargarXlsx(), n2 = x => Math.round((Number(x) || 0) * 100) / 100;
-    const enc = ['CONDUCTOR', 'QUINCENA', 'FECHA', 'PLACA', 'CLIENTE', 'DESTINO', 'CÓDIGO', 'N° VIÁTICO', 'KM', 'PEAJES', 'VIÁTICO', 'LLANTA', 'COCHERA', 'LAVADO', 'OTROS', 'MOTIVO OTROS', 'FERIADO', 'DOMINICAL', 'BONO', 'COSTO DEL VIAJE', 'MONTO DEPOSITADO', 'DEPÓSITOS ADICIONALES', 'TOTAL DEPÓSITO', 'TOTAL BONO', 'PRODUCTO', 'GL TRACTO', 'GL GENSET', 'ESTADO'];
-    const filas = sel.vis.map(f => [f.conductor, self._qTxt(f.quincena) + (sel.arrSet && sel.arrSet.has(f) ? ' (ANTERIOR)' : ''), self._f(f.fecha), f.placa, f.cliente, f.destino, f.clave, f.nroViatico, n2(f.km), n2(f.peajes), n2(f.viatico), n2(f.llanta), n2(f.cochera), n2(f.lavado), n2(f.otros), f.motivoOtros || '',
+    const enc = ['CONDUCTOR', 'QUINCENA', 'FECHA', 'PLACA', 'CLIENTE', 'DESTINO', 'CÓDIGO / BK', 'N° VIÁTICO', 'KM', 'PEAJES', 'VIÁTICO', 'LLANTA', 'COCHERA', 'LAVADO', 'OTROS', 'MOTIVO OTROS', 'FERIADO', 'DOMINICAL', 'BONO', 'COSTO DEL VIAJE', 'MONTO DEPOSITADO', 'DEPÓSITOS ADICIONALES', 'TOTAL DEPÓSITO', 'TOTAL BONO', 'PRODUCTO', 'GL TRACTO', 'GL GENSET', 'ESTADO'];
+    const filas = sel.vis.map(f => [f.conductor, self._qTxt(f.quincena) + (sel.arrSet && sel.arrSet.has(f) ? ' (ANTERIOR)' : ''), self._f(f.fecha), f.placa, f.cliente, f.destino, f.clave + (f.bk ? ' · BK ' + f.bk : ''), f.nroViatico, n2(f.km), n2(f.peajes), n2(f.viatico), n2(f.llanta), n2(f.cochera), n2(f.lavado), n2(f.otros), f.motivoOtros || '',
       n2(f.feriado), n2(f.dominical), n2(f.bono), n2(f.costo), n2(f.depositado), n2(f.extras), n2(f.totalDep), n2(f.totalBono), f.producto || '', n2(f.glTracto), n2(f.glGenset), self._EST_TXT[f.liqEstado] || f.liqEstado]);
     const g = self._agrupar(sel.vis, f => f.conductor);
     const res = Object.keys(g).sort().map(c => { const s = self._suma(g[c]), dC = n2((sel.descCond || {})[c] || 0); return [c, g[c].length, n2(s.km), n2(s.costo), n2(s.totalDep), n2(s.totalBono), dC, n2(s.totalBono - dC)]; });

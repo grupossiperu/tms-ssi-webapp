@@ -684,12 +684,16 @@ const FormDatosViaje = {
         w.document.close(); w.focus(); setTimeout(function () { w.print(); }, 400);
       });
 
-      $('btnVolverSeguimiento').addEventListener('click', () => self._mostrarListaEnPanel());
+      // 14/12: si se abrió desde otra pantalla (Liquidación), "Volver" regresa a esa pantalla
+      const volver = function () { const fn = self._alVolver; self._alVolver = null; if (typeof fn !== 'function' || fn() === false) self._mostrarListaEnPanel(); };
+      if (self._alVolver && self._alVolverOv !== document.getElementById('overlay-panel')) self._alVolver = null;
+      if (self._alVolver) $('btnVolverSeguimiento').textContent = 'Volver a la liquidación';
+      $('btnVolverSeguimiento').addEventListener('click', volver);
       protegerClic($('btnGrabarSeguimiento'), async function () {
         const resp = await llamarBackend('grabarSeguimiento', { fila: filaServicio, datos: datosSeg() });
         if (!resp.ok) { mostrarMensaje(resp.mensaje, 'error'); return; }
         mostrarMensaje(resp.mensaje, resp.completo ? 'exito' : 'info');
-        self._mostrarListaEnPanel();
+        volver();
       });
     });
   },
