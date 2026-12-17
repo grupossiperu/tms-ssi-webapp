@@ -246,7 +246,13 @@ const FormConsolidadoServicio = {
           ${k('GL estimados generador', 'txtGLEstimadosGeneradorConsol')}
           ${c('Precio petróleo (S/ x gl)', 'txtPrecioPetroleoConsol', s('COSTO DEL PETRÓLEO X GALÓN', 0), false, '', true)}
           <div class="span2"></div><div></div>
-          <div class="sub">Abastecimiento inicial (proveedor)</div>
+          <div class="sub">Abastecimiento inicial · ¿cómo se pagó?
+            <select id="cboPagoInicialConsol" style="width:auto;margin-left:8px;text-transform:none;font-weight:600">
+              <option value="REPSOL">Repsol (crédito)</option>
+              <option value="DEPOSITO">No hubo Repsol: se compró con el depósito del conductor</option>
+            </select></div>
+          <div class="nota-campo" id="notaPagoInicialConsol" style="display:none;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:6px 10px;color:#9a3412">
+            El combustible comprado con el depósito regístralo abajo en <b>Recargas en ruta</b> con <b>Pagó: Conductor</b> (N° de nota de venta, galones y precio reales). Así se cuenta una sola vez y pasa a la columna Combustible de la liquidación.</div>
           <table class="tabla-mini tabla-ini" id="tablaInicialConsol" style="table-layout:fixed">
             <colgroup><col style="width:16%"><col style="width:16%"><col style="width:20%"><col style="width:20%"><col></colgroup>
             <thead><tr><th>Equipo</th><th>Galones (estimado)</th><th>Petróleo inicial</th><th>Petróleo B.I.</th><th></th></tr></thead>
@@ -330,10 +336,24 @@ const FormConsolidadoServicio = {
     raiz.querySelector('#txtGLGeneradorRealConsol').value = servicio['GL GENERADOR'] || 0;
     raiz.querySelector('#txtGLIniTractoVista').value = servicio['GL TRACTO'] || 0;
     raiz.querySelector('#txtGLIniGeneradorVista').value = servicio['GL GENERADOR'] || 0;
+    // 17/12/2026: galones del abastecimiento inicial (Repsol). Si se marca "se compró con el
+    // depósito", el inicial queda en 0 y lo comprado va como recarga pagada por el conductor.
+    const baseIni = { t: Number(servicio['GL TRACTO']) || 0, g: Number(servicio['GL GENERADOR']) || 0 };
+    function pagoInicialDeposito() { return q('cboPagoInicialConsol').value === 'DEPOSITO'; }
+    function aplicarPagoInicial() {
+      const dep = pagoInicialDeposito();
+      q('txtGLTractoRealConsol').value = dep ? 0 : baseIni.t;
+      q('txtGLGeneradorRealConsol').value = dep ? 0 : baseIni.g;
+      q('txtGLIniTractoVista').value = dep ? 0 : baseIni.t;
+      q('txtGLIniGeneradorVista').value = dep ? 0 : baseIni.g;
+      q('notaPagoInicialConsol').style.display = dep ? '' : 'none';
+    }
     // 13/11/2026: el abastecimiento inicial es el ESTIMADO (no lleva nota de venta ni fecha);
     // lo real del viaje son las recargas en ruta. Ya no se exige nada aquí.
     function inicialIncompleto() {
       const falta = [];
+      // Comprado con el depósito: debe haber al menos una recarga pagada por el conductor.
+      if (pagoInicialDeposito() && !leerRecargas().some(function (r) { return r.pago !== 'REPSOL' && r.gal > 0; })) falta.push('cboPagoInicialConsol');
       if (true) return falta;
       [['TRACTO', 'txtGLTractoRealConsol', 'txtNvTractoConsol', 'txtFechaNvTractoConsol'],
        ['GENSET', 'txtGLGeneradorRealConsol', 'txtNvGeneradorConsol', 'txtFechaNvGeneradorConsol']].forEach(function (x) {
@@ -389,6 +409,7 @@ const FormConsolidadoServicio = {
         td.classList.toggle('falta', marcarFaltantes && vacio);
       });
       const faltaIni = marcarFaltantes ? inicialIncompleto() : [];
+      q('cboPagoInicialConsol').style.outline = faltaIni.indexOf('cboPagoInicialConsol') !== -1 ? '2px solid #dc2626' : '';
       raiz.querySelectorAll('#tablaInicialConsol td.req-ini').forEach(function (td) {
         td.classList.toggle('falta', faltaIni.indexOf(td.querySelector('input').id) !== -1);
       });
@@ -439,6 +460,7 @@ const FormConsolidadoServicio = {
       const glEstGenerador = self._n(raiz.querySelector('#txtGLEstimadosGeneradorConsol').value);
       const precioPetroleo = self._n(raiz.querySelector('#txtPrecioPetroleoConsol').value);
 
+      aplicarPagoInicial();
       const glRealTracto = self._n(q('txtGLTractoRealConsol').value);
       const glRealGenerador = self._n(q('txtGLGeneradorRealConsol').value);
       const glRecTracto = self._n(q('txtGLAdicionalTractoConsol').value);
@@ -563,6 +585,7 @@ const FormConsolidadoServicio = {
     ['txtTarifa1Consol','txtTarifa2Consol','txtGLTractoRealConsol','txtGLGeneradorRealConsol'].forEach(function (id) {
       q(id).addEventListener('input', calcularTodo);
     });
+    q('cboPagoInicialConsol').addEventListener('change', function () { calcularTodo(); actualizarFaltantes(); });
 
     /* ---------------- Guías de remisión (varias) ---------------- */
     const tbodyGuias = q('tablaGuiasConsol').querySelector('tbody');
@@ -875,11 +898,11 @@ const FormConsolidadoServicio = {
       const t = ini('TRACTO'), g = ini('GENERADOR');
       if (t) {
         fijar('txtNvTractoConsol', t.nv); fijar('txtFechaNvTractoConsol', String(t.fecha || '').slice(0, 10));
-        q('txtGLTractoRealConsol').value = t.galones; q('txtGLIniTractoVista').value = t.galones;
+        q('txtGLTractoRealConsol').value = t.galones; q('txtGLIniTractoVista').value = t.galones; baseIni.t = Number(t.galones) || 0;
       }
       if (g) {
         fijar('txtNvGeneradorConsol', g.nv); fijar('txtFechaNvGeneradorConsol', String(g.fecha || '').slice(0, 10));
-        q('txtGLGeneradorRealConsol').value = g.galones; q('txtGLIniGeneradorVista').value = g.galones;
+        q('txtGLGeneradorRealConsol').value = g.galones; q('txtGLIniGeneradorVista').value = g.galones; baseIni.g = Number(g.galones) || 0;
       }
       tbodyRec.innerHTML = '';
       ab.filter(function (a) { return a.tipo === 'RECARGA'; }).forEach(function (a) {
@@ -959,6 +982,7 @@ const FormConsolidadoServicio = {
           }
           primero.scrollIntoView({ behavior: 'smooth', block: 'center' });
           if (!primero.disabled) primero.focus();
+          if (lista[0] === '__inicial') { mostrarMensaje('Marcaste que el combustible se compró con el depósito: regístralo en Recargas en ruta con Pagó: Conductor.', 'error'); return; }
           mostrarMensaje('Faltan ' + lista.length + ' campo(s) obligatorio(s). Están marcados en rojo.', 'error');
           return;
         }
