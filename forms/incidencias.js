@@ -305,7 +305,7 @@ const FormIncConductor = {
       const cs = corr[f.clave] || [];
       return '<div class="card" style="border-left-color:#1c3a5e"><div style="font-weight:800">' + esc(f.fecha) + ' · ' + esc(f.destino || '') + '</div>' +
         '<div style="color:#475569;font-size:.9rem;margin-bottom:6px">' + esc([f.codigo, f.placa, f.cliente].filter(Boolean).join(' · ')) + '</div>' +
-        fila('Peajes', f.peajes) + fila('Viático', f.viatico) + fila('Llanta', f.llanta) + fila('Cochera', f.cochera) + fila('Lavado', f.lavado) + fila('Otros', f.otros, f.motivoOtros) +
+        fila('Peajes', f.peajes) + fila('Viático', f.viatico) + fila('Llanta', f.llanta) + fila('Cochera', f.cochera) + fila('Lavado', f.lavado) + fila('Otros', f.otros, f.motivoOtros) + fila('Combustible que pagaste', f.combustible, f.combDetalle) +
         fila('Feriado', f.feriado) + fila('Dominical', f.dominical) + fila('Bono del viaje', f.bono) + fila('Depósito del viaje', f.depositado) + fila('Depósitos adicionales', f.extras) +
         '<div style="display:flex;justify-content:space-between;padding:6px 0 0;font-weight:800"><span>Bono de este viaje</span><span>' + S(f.totalBono) + '</span></div>' +
         (cs.length ? '<div style="margin-top:8px;background:#fff7ed;border-radius:10px;padding:8px 10px;font-size:.9rem"><b style="color:#c2410c">✎ Correcciones de la oficina</b>' +
