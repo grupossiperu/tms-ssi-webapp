@@ -130,6 +130,7 @@ const FormSelServicioContabilidad = {
               <button class="boton-secundario acc-serv" id="btnReprogPos" title="Cambiar la cita de posicionamiento y cobrar la reprogramación">📅 Reprogramar posicionamiento</button>
               <button class="boton-secundario acc-serv" id="btnCambioCond" title="Robo, falla o accidente: el viaje sigue con otro conductor y/o tracto">🔁 Cambio de conductor / tracto</button>
               <button class="boton-secundario acc-serv" id="btnTramos" title="Ver los tramos del viaje y liquidar el tramo interrumpido">🧾 Tramos</button>
+              <button class="boton-secundario acc-serv" id="btnLinkDocs" title="Link para el cliente con los documentos del conductor, tracto y carreta (vence en 2 días)">🔗 Link de documentos</button>
             </div>
           </div>
           <div class="acarreo-fila" style="justify-content:space-between;">
@@ -705,6 +706,69 @@ const FormSelServicioContabilidad = {
       const f = self._servicioSeleccionado;
       if (self._filaSeleccionada === null || !f) { mostrarMensaje('Seleccione un servicio para continuar.', 'error'); return; }
       FormTramos.abrir(f);
+    });
+
+    // v147: link público con los documentos de una o varias reservas (vence en 2 días).
+    raiz.querySelector('#btnLinkDocs').addEventListener('click', function () {
+      const f = self._servicioSeleccionado;
+      if (self._filaSeleccionada === null || !f) { mostrarMensaje('Seleccione un servicio para continuar.', 'error'); return; }
+      const cod0 = String(f['CODIGO SERVICIO'] || '').trim().toUpperCase();
+      const todos = (self._filasCache || []).filter(x => String(x['CODIGO SERVICIO'] || '').trim());
+      const elegidos = {}; if (cod0) elegidos[cod0] = 1;
+      const velo = document.createElement('div');
+      velo.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px';
+      velo.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 10px 30px rgba(0,0,0,.25)">' +
+        '<div style="background:#1c3a5e;color:#fff;padding:12px 16px;border-radius:14px 14px 0 0;display:flex;justify-content:space-between;align-items:center"><b>🔗 Link de documentos para el cliente</b><button type="button" id="ldX" style="background:none;border:0;color:#fff;font-size:20px;cursor:pointer">×</button></div>' +
+        '<div style="padding:14px 16px" id="ldCuerpo">' +
+        '<div style="font-size:.85rem;color:#334155;margin-bottom:6px">Marque las reservas. El cliente verá: <b>conductor</b> (DNI, licencia, antecedentes penales y policiales, SCTR, foto), <b>tracto</b> y <b>carreta</b> (todos sus documentos). El link vence en <b>2 días</b>.</div>' +
+        '<input id="ldBus" placeholder="Buscar por BK, código, conductor o placa" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:6px">' +
+        '<div id="ldLista" style="max-height:300px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px"></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><span id="ldCnt" style="font-size:.85rem;color:#475569"></span><button type="button" id="ldGen" class="boton-primario">Generar link</button></div>' +
+        '</div></div>';
+      document.body.appendChild(velo);
+      const cerrar = () => velo.remove();
+      velo.querySelector('#ldX').addEventListener('click', cerrar);
+      const lista = velo.querySelector('#ldLista'), bus = velo.querySelector('#ldBus');
+      const pintar = () => {
+        const t = bus.value.trim().toUpperCase();
+        const vis = todos.filter(x => elegidos[String(x['CODIGO SERVICIO']).trim().toUpperCase()] ||
+          (t && [x['BOOKING'], x['CODIGO SERVICIO'], x['CONDUCTOR'], x['PLACA TRACTO'], x['PLACA CARRETA'], x['N° CONTENEDOR']].join(' ').toUpperCase().indexOf(t) !== -1)).slice(0, 60);
+        lista.innerHTML = vis.length ? vis.map(x => { const c = String(x['CODIGO SERVICIO']).trim().toUpperCase();
+          return '<label style="display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid #f1f5f9;cursor:pointer;font-size:.83rem;margin:0;font-weight:400"><input type="checkbox" data-c="' + esc(c) + '"' + (elegidos[c] ? ' checked' : '') + ' style="width:auto;margin:0"><span><b>' + esc(x['BOOKING'] || '-') + '</b> · ' + esc(c) + '<br><span style="color:#64748b">' + esc(x['CONDUCTOR'] || '') + ' · ' + esc(x['PLACA TRACTO'] || '') + ' / ' + esc(x['PLACA CARRETA'] || '') + ' · ' + esc(estadoDe(x)) + '</span></span></label>'; }).join('')
+          : '<div style="padding:10px;color:#64748b;font-size:.83rem">Escriba arriba para agregar otra reserva.</div>';
+        velo.querySelector('#ldCnt').textContent = Object.keys(elegidos).length + ' reserva(s) marcada(s)';
+      };
+      lista.addEventListener('change', ev => { const c = ev.target.dataset.c; if (!c) return; if (ev.target.checked) elegidos[c] = 1; else delete elegidos[c]; velo.querySelector('#ldCnt').textContent = Object.keys(elegidos).length + ' reserva(s) marcada(s)'; });
+      bus.addEventListener('input', pintar);
+      pintar();
+      velo.querySelector('#ldGen').addEventListener('click', async function () {
+        const cods = Object.keys(elegidos);
+        if (!cods.length) { mostrarMensaje('Marque al menos una reserva.', 'error'); return; }
+        this.disabled = true; this.textContent = 'Generando…';
+        const r = await llamarBackend('docLinkCrear', { codigos: cods });
+        if (!r || !r.ok) { this.disabled = false; this.textContent = 'Generar link'; mostrarMensaje((r && r.mensaje) || 'No se pudo generar el link.', 'error'); return; }
+        const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'docs.html?t=' + r.token;
+        const bks = (r.bookings || []).join(' / ');
+        const wsp = 'Buenas, le comparto la documentación del conductor, tracto y carreta de ' + ((r.bookings || []).length > 1 ? 'las reservas ' : 'la reserva ') + bks + ':\n' + url + '\n(Link válido hasta el ' + r.vence + ')\nTransportes SSI S.A.C.';
+        const copiar = async (txt, btn) => { try { await navigator.clipboard.writeText(txt); const o = btn.textContent; btn.textContent = '✓ Copiado'; setTimeout(() => { btn.textContent = o; }, 1500); } catch (e) { prompt('Copie el texto:', txt); } };
+        velo.querySelector('#ldCuerpo').innerHTML =
+          '<div style="font-size:.9rem;margin-bottom:6px">Link generado para <b>' + esc(bks) + '</b> · válido hasta el <b>' + esc(r.vence) + '</b></div>' +
+          '<input id="ldUrl" readonly value="' + esc(url) + '" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:8px;font-size:.8rem">' +
+          '<textarea id="ldWsp" readonly rows="5" style="width:100%;margin-top:8px;padding:7px;border:1px solid #cbd5e1;border-radius:8px;font-size:.8rem">' + esc(wsp) + '</textarea>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+          '<button type="button" class="boton-primario" id="ldCopW">📋 Copiar para WhatsApp</button>' +
+          '<button type="button" class="boton-secundario" id="ldCopL">Copiar solo el link</button>' +
+          '<button type="button" class="boton-secundario" id="ldAbrir">Ver como el cliente</button>' +
+          '<button type="button" class="boton-secundario" id="ldAnular" style="color:#b91c1c">Anular link</button></div>';
+        velo.querySelector('#ldCopW').addEventListener('click', function () { copiar(wsp, this); });
+        velo.querySelector('#ldCopL').addEventListener('click', function () { copiar(url, this); });
+        velo.querySelector('#ldAbrir').addEventListener('click', () => window.open(url, '_blank'));
+        velo.querySelector('#ldAnular').addEventListener('click', async function () {
+          if (!confirm('¿Anular este link? El cliente ya no podrá ver los documentos.')) return;
+          const a = await llamarBackend('docLinkAnular', { token: r.token });
+          if (a && a.ok) { mostrarMensaje('Link anulado.', 'exito'); cerrar(); } else mostrarMensaje((a && a.mensaje) || 'No se pudo anular.', 'error');
+        });
+      });
     });
 
     raiz.querySelector('#btnCancelarSelServicio').addEventListener('click', cerrarPanel);
