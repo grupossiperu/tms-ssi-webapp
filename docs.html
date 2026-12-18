@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Documentos de la unidad - Transportes SSI S.A.C.</title>
+<link rel="icon" href="icons/favicon-32.png">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f1f5f9;color:#0f172a}
+  header{background:#1c3a5e;color:#fff;padding:16px 20px}
+  header h1{margin:0;font-size:1.25rem}
+  header p{margin:4px 0 0;font-size:.85rem;opacity:.85}
+  main{max-width:980px;margin:0 auto;padding:16px}
+  .aviso{background:#fff;border-radius:12px;padding:22px;text-align:center;color:#475569;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .barra small{color:#64748b}
+  .reserva{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:16px;overflow:hidden}
+  .reserva h2{margin:0;padding:12px 16px;background:#e2e8f0;font-size:1rem}
+  .reserva h2 span{font-weight:400;color:#475569;font-size:.85rem;margin-left:8px}
+  .bloque{padding:10px 16px;border-top:1px solid #e2e8f0}
+  .bloque h3{margin:0 0 6px;font-size:.92rem;color:#1c3a5e}
+  .bloque h3 small{font-weight:400;color:#64748b}
+  table{width:100%;border-collapse:collapse;font-size:.88rem}
+  td{padding:6px 4px;border-bottom:1px dashed #e2e8f0;vertical-align:middle}
+  td.v{width:130px;color:#475569;white-space:nowrap}
+  td.b{width:190px;text-align:right;white-space:nowrap}
+  .venc{color:#b91c1c;font-weight:600}
+  .sin{color:#94a3b8}
+  button{border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font-size:.85rem}
+  .b1{background:#1c3a5e;color:#fff}
+  .b2{background:#e2e8f0;color:#0f172a}
+  .bt{background:#16a34a;color:#fff;font-weight:600;padding:9px 16px}
+  button:disabled{opacity:.5;cursor:wait}
+  footer{text-align:center;color:#94a3b8;font-size:.75rem;padding:20px}
+  @media(max-width:600px){td.v{width:auto}td.b{width:auto}}
+</style>
+</head>
+<body>
+<header>
+  <h1>TRANSPORTES SSI S.A.C. · Documentos de la unidad</h1>
+  <p>RUC 20603169221 · Documentos del conductor, tracto y carreta asignados a su reserva</p>
+</header>
+<main id="app"><div class="aviso">Cargando documentos…</div></main>
+<footer>Link temporal generado por Transportes SSI S.A.C. No lo comparta con terceros.</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbw7MzMKMvv8dOA_a4xETgWsG7zXzihmU211J5NeFBH7rId-jt1ajk2XbawpfXYNJ9wFZw/exec';
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cache = {};
+
+async function api(accion, datos) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ accion: accion, datos: datos }) });
+      if (r.ok) return await r.json();
+    } catch (e) { /* reintenta */ }
+    await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+  }
+  return { ok: false, mensaje: 'No hubo conexión con el servidor. Intente de nuevo en unos segundos.' };
+}
+
+function vencido(f) {
+  const m = String(f || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!m) return false;
+  return new Date(+m[3], +m[2] - 1, +m[1], 23, 59) < new Date();
+}
+
+function filas(docs) {
+  if (!docs.length) return '<div class="sin">Sin documentos registrados.</div>';
+  return '<table>' + docs.map(d => '<tr><td>' + esc(d.etiqueta) + '</td>' +
+    '<td class="v">' + (d.vence ? (vencido(d.vence) ? '<span class="venc">Venció ' + esc(d.vence) + '</span>' : 'Vence ' + esc(d.vence)) : '') + '</td>' +
+    '<td class="b">' + (d.ref !== '' ? '<button class="b1" data-ver="' + d.ref + '">Ver</button> <button class="b2" data-bajar="' + d.ref + '">Descargar</button>' : '<span class="sin">Sin archivo</span>') + '</td></tr>').join('') + '</table>';
+}
+
+async function archivo(ref) {
+  if (cache[ref]) return cache[ref];
+  const r = await api('docLinkArchivo', { token: TOKEN, ref: ref });
+  if (!r || !r.ok) throw new Error((r && r.mensaje) || 'No se pudo abrir el documento.');
+  const bin = atob(r.base64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  cache[ref] = { nombre: r.nombre, tipo: r.tipo, bytes: u8 };
+  return cache[ref];
+}
+function ext(tipo) { return /pdf/.test(tipo) ? '.pdf' : /png/.test(tipo) ? '.png' : /jpe?g/.test(tipo) ? '.jpg' : ''; }
+
+async function verOBajar(btn, ref, bajar, etiquetaExtra) {
+  const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Abriendo…';
+  const w = bajar ? null : window.open('', '_blank');
+  try {
+    const a = await archivo(ref);
+    const url = URL.createObjectURL(new Blob([a.bytes], { type: a.tipo }));
+    if (bajar) {
+      const l = document.createElement('a'); l.href = url; l.download = (etiquetaExtra ? etiquetaExtra + ' - ' : '') + a.nombre + ext(a.tipo); document.body.appendChild(l); l.click(); l.remove();
+    } else if (w) w.location = url; else location.href = url;
+  } catch (e) { if (w) w.close(); alert(e.message); }
+  btn.disabled = false; btn.textContent = txt;
+}
+
+async function todoEnPdf(btn, datos) {
+  if (!window.PDFLib) { alert('No se pudo cargar el componente PDF. Descargue los documentos uno por uno.'); return; }
+  const refs = [];
+  datos.reservas.forEach(r => [r.conductor, r.tracto, r.carreta].forEach(b => b.documentos.forEach(d => { if (d.ref !== '') refs.push(d.ref); })));
+  datos.generales.forEach(d => { if (d.ref !== '') refs.push(d.ref); });
+  const vistos = {}; const lista = refs.filter(r => !vistos[r] && (vistos[r] = 1));
+  btn.disabled = true;
+  try {
+    const out = await PDFLib.PDFDocument.create();
+    let n = 0, fallas = 0;
+    for (const ref of lista) {
+      btn.textContent = 'Preparando ' + (++n) + ' de ' + lista.length + '…';
+      try {
+        const a = await archivo(ref);
+        if (/pdf/.test(a.tipo)) {
+          const src = await PDFLib.PDFDocument.load(a.bytes, { ignoreEncryption: true });
+          (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+        } else if (/png|jpe?g/.test(a.tipo)) {
+          const img = /png/.test(a.tipo) ? await out.embedPng(a.bytes) : await out.embedJpg(a.bytes);
+          const W = 595, H = 842, m = 30, k = Math.min((W - 2 * m) / img.width, (H - 2 * m) / img.height);
+          const p = out.addPage([W, H]); p.drawImage(img, { x: (W - img.width * k) / 2, y: (H - img.height * k) / 2, width: img.width * k, height: img.height * k });
+        } else fallas++;
+      } catch (e) { fallas++; }
+    }
+    const bytes = await out.save();
+    const l = document.createElement('a');
+    l.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    l.download = 'Documentos SSI - ' + datos.reservas.map(r => r.booking || r.codigo).join(' - ') + '.pdf';
+    document.body.appendChild(l); l.click(); l.remove();
+    if (fallas) alert(fallas + ' documento(s) no se pudieron unir; descárguelos por separado.');
+  } catch (e) { alert('No se pudo armar el PDF: ' + e.message); }
+  btn.disabled = false; btn.textContent = '⬇ Descargar todo en un solo PDF';
+}
+
+async function iniciar() {
+  if (!TOKEN) { app.innerHTML = '<div class="aviso">Link incompleto. Solicite uno nuevo a Transportes SSI.</div>'; return; }
+  const d = await api('docLinkVer', { token: TOKEN });
+  if (!d || !d.ok) { app.innerHTML = '<div class="aviso">' + esc((d && d.mensaje) || 'No se pudo cargar.') + '</div>'; return; }
+  let h = '<div class="barra"><small>Link válido hasta el ' + esc(d.vence) + '</small>' +
+    '<button class="bt" id="todo">⬇ Descargar todo en un solo PDF</button></div>';
+  d.reservas.forEach(r => {
+    h += '<section class="reserva"><h2>Reserva ' + esc(r.booking || r.codigo) + (r.contenedor && r.contenedor !== '-' ? '<span>Contenedor ' + esc(r.contenedor) + '</span>' : '') + '</h2>' +
+      '<div class="bloque"><h3>Conductor: ' + esc(r.conductor.nombre) + ' <small>' + (r.conductor.dni ? 'DNI ' + esc(r.conductor.dni) : '') + (r.conductor.licencia ? ' · Licencia ' + esc(r.conductor.licencia) : '') + '</small></h3>' + filas(r.conductor.documentos) + '</div>' +
+      '<div class="bloque"><h3>Tracto: ' + esc(r.tracto.placa) + '</h3>' + filas(r.tracto.documentos) + '</div>' +
+      '<div class="bloque"><h3>Carreta: ' + esc(r.carreta.placa) + '</h3>' + filas(r.carreta.documentos) + '</div></section>';
+  });
+  if (d.generales.length) h += '<section class="reserva"><h2>Documentos de la empresa</h2><div class="bloque">' + filas(d.generales) + '</div></section>';
+  if (!d.reservas.length) h += '<div class="aviso">No se encontraron las reservas de este link.</div>';
+  app.innerHTML = h;
+  app.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.id === 'todo') todoEnPdf(b, d);
+    else if (b.dataset.ver !== undefined) verOBajar(b, b.dataset.ver, false);
+    else if (b.dataset.bajar !== undefined) verOBajar(b, b.dataset.bajar, true);
+  });
+}
+iniciar();
+</script>
+</body>
+</html>
