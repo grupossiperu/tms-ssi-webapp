@@ -140,9 +140,11 @@ async function iniciar() {
   const d = await api('docLinkVer', { token: TOKEN });
   if (!d || !d.ok) { app.innerHTML = '<div class="aviso">' + esc((d && d.mensaje) || 'No se pudo cargar.') + '</div>'; return; }
   let h = '<div class="barra"><small>Link válido hasta el ' + esc(d.vence) + '</small></div>';
+  if (d.reservas.length > 1) h += '<div class="aviso" style="text-align:left;margin-bottom:12px;padding:12px 16px"><b>Este link tiene ' + d.reservas.length + ' reservas:</b> ' +
+    d.reservas.map((r, i) => '<a href="#res' + i + '" style="display:inline-block;margin:4px 6px 0 0;padding:5px 10px;border-radius:8px;background:#1c3a5e;color:#fff;text-decoration:none;font-weight:600">' + esc(r.booking || r.codigo) + ' · ' + esc(String(r.conductor.nombre || '').split(' ')[0]) + '</a>').join('') + '</div>';
   d.reservas.forEach((r, i) => {
     r._gen = d.generales;
-    h += '<section class="reserva"><h2 style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin:0;font-size:1rem;color:#0f172a;font-weight:700">Reserva ' + esc(r.booking || r.codigo) + (r.contenedor && r.contenedor !== '-' ? '<span>Contenedor ' + esc(r.contenedor) + '</span>' : '') + '</span>' +
+    h += '<section class="reserva" id="res' + i + '"><h2 style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin:0;font-size:1rem;color:#0f172a;font-weight:700">Reserva ' + esc(r.booking || r.codigo) + (r.contenedor && r.contenedor !== '-' ? '<span>Contenedor ' + esc(r.contenedor) + '</span>' : '') + '</span>' +
       '<button class="bt" data-pdf="' + i + '">⬇ Descargar esta reserva en un PDF</button></h2>' +
       '<div class="bloque"><h3>Conductor: ' + esc(r.conductor.nombre) + ' <small>' + (r.conductor.dni ? 'DNI ' + esc(r.conductor.dni) : '') + (r.conductor.licencia ? ' · Licencia ' + esc(r.conductor.licencia) : '') + '</small></h3>' + filas(r.conductor.documentos) + '</div>' +
       '<div class="bloque"><h3>Tracto: ' + esc(r.tracto.placa) + '</h3>' + filas(r.tracto.documentos) + '</div>' +
