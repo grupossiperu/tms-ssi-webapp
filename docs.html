@@ -70,6 +70,7 @@ function vencido(f) {
 }
 
 function filas(docs) {
+  docs = docs.filter(d => !/extintor/i.test(d.etiqueta));
   if (!docs.length) return '<div class="sin">Sin documentos registrados.</div>';
   return '<table>' + docs.map(d => '<tr><td>' + esc(d.etiqueta) + '</td>' +
     '<td class="v">' + (d.vence ? (vencido(d.vence) ? '<span class="venc">Venció ' + esc(d.vence) + '</span>' : 'Vence ' + esc(d.vence)) : '') + '</td>' +
@@ -100,11 +101,11 @@ async function verOBajar(btn, ref, bajar, etiquetaExtra) {
   btn.disabled = false; btn.textContent = txt;
 }
 
-async function todoEnPdf(btn, datos) {
+async function todoEnPdf(btn, r) {
   if (!window.PDFLib) { alert('No se pudo cargar el componente PDF. Descargue los documentos uno por uno.'); return; }
   const refs = [];
-  datos.reservas.forEach(r => [r.conductor, r.tracto, r.carreta].forEach(b => b.documentos.forEach(d => { if (d.ref !== '') refs.push(d.ref); })));
-  datos.generales.forEach(d => { if (d.ref !== '') refs.push(d.ref); });
+  [r.conductor, r.tracto, r.carreta].forEach(b => b.documentos.forEach(d => { if (d.ref !== '' && !/extintor/i.test(d.etiqueta)) refs.push(d.ref); }));
+  (r._gen || []).forEach(d => { if (d.ref !== '') refs.push(d.ref); });
   const vistos = {}; const lista = refs.filter(r => !vistos[r] && (vistos[r] = 1));
   btn.disabled = true;
   try {
@@ -127,21 +128,22 @@ async function todoEnPdf(btn, datos) {
     const bytes = await out.save();
     const l = document.createElement('a');
     l.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    l.download = 'Documentos SSI - ' + datos.reservas.map(r => r.booking || r.codigo).join(' - ') + '.pdf';
+    l.download = 'Documentos SSI - ' + (r.booking || r.codigo) + '.pdf';
     document.body.appendChild(l); l.click(); l.remove();
     if (fallas) alert(fallas + ' documento(s) no se pudieron unir; descárguelos por separado.');
   } catch (e) { alert('No se pudo armar el PDF: ' + e.message); }
-  btn.disabled = false; btn.textContent = '⬇ Descargar todo en un solo PDF';
+  btn.disabled = false; btn.textContent = '⬇ Descargar esta reserva en un PDF';
 }
 
 async function iniciar() {
   if (!TOKEN) { app.innerHTML = '<div class="aviso">Link incompleto. Solicite uno nuevo a Transportes SSI.</div>'; return; }
   const d = await api('docLinkVer', { token: TOKEN });
   if (!d || !d.ok) { app.innerHTML = '<div class="aviso">' + esc((d && d.mensaje) || 'No se pudo cargar.') + '</div>'; return; }
-  let h = '<div class="barra"><small>Link válido hasta el ' + esc(d.vence) + '</small>' +
-    '<button class="bt" id="todo">⬇ Descargar todo en un solo PDF</button></div>';
-  d.reservas.forEach(r => {
-    h += '<section class="reserva"><h2>Reserva ' + esc(r.booking || r.codigo) + (r.contenedor && r.contenedor !== '-' ? '<span>Contenedor ' + esc(r.contenedor) + '</span>' : '') + '</h2>' +
+  let h = '<div class="barra"><small>Link válido hasta el ' + esc(d.vence) + '</small></div>';
+  d.reservas.forEach((r, i) => {
+    r._gen = d.generales;
+    h += '<section class="reserva"><h2 style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span style="margin:0;font-size:1rem;color:#0f172a;font-weight:700">Reserva ' + esc(r.booking || r.codigo) + (r.contenedor && r.contenedor !== '-' ? '<span>Contenedor ' + esc(r.contenedor) + '</span>' : '') + '</span>' +
+      '<button class="bt" data-pdf="' + i + '">⬇ Descargar esta reserva en un PDF</button></h2>' +
       '<div class="bloque"><h3>Conductor: ' + esc(r.conductor.nombre) + ' <small>' + (r.conductor.dni ? 'DNI ' + esc(r.conductor.dni) : '') + (r.conductor.licencia ? ' · Licencia ' + esc(r.conductor.licencia) : '') + '</small></h3>' + filas(r.conductor.documentos) + '</div>' +
       '<div class="bloque"><h3>Tracto: ' + esc(r.tracto.placa) + '</h3>' + filas(r.tracto.documentos) + '</div>' +
       '<div class="bloque"><h3>Carreta: ' + esc(r.carreta.placa) + '</h3>' + filas(r.carreta.documentos) + '</div></section>';
@@ -151,7 +153,7 @@ async function iniciar() {
   app.innerHTML = h;
   app.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if (!b) return;
-    if (b.id === 'todo') todoEnPdf(b, d);
+    if (b.dataset.pdf !== undefined) todoEnPdf(b, d.reservas[+b.dataset.pdf]);
     else if (b.dataset.ver !== undefined) verOBajar(b, b.dataset.ver, false);
     else if (b.dataset.bajar !== undefined) verOBajar(b, b.dataset.bajar, true);
   });
