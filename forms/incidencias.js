@@ -198,10 +198,24 @@ const FormIncConductor = {
       (n > 0 ? esc(String(n)) + ' galones' : '<span style="color:#64748b">No abastecer</span>') + '</b></div>';
     const url = String(f['UBICACION PACKING'] || '').trim();
     const okUrl = /^https?:\/\//i.test(url);
+    // v148: servicio con varios puntos de carga → un botón por punto, en orden.
+    let puntos = [];
+    try { puntos = JSON.parse(f['PUNTOS'] || '[]'); } catch (e) { puntos = []; }
+    if (!Array.isArray(puntos)) puntos = [];
+    const bloquePuntos = puntos.length > 1
+      ? '<div style="margin-top:10px;background:#ecfdf5;border:2px solid #6ee7b7;border-radius:14px;padding:10px 12px">' +
+          '<div style="font-weight:800;color:#047857;margin-bottom:6px">📍 Puntos de carga (' + puntos.length + ') — en este orden</div>' +
+          puntos.map((p, i) => {
+            const u = String(p.url || '').trim();
+            return '<div style="padding:6px 0;border-top:' + (i ? '1px solid #a7f3d0' : '0') + '"><b>' + (i + 1) + '°</b> ' + esc(p.nombre || '') +
+              (/^https?:\/\//i.test(u) ? '<a href="' + esc(u) + '" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;background:#047857;color:#fff;margin-top:6px;padding:10px;border-radius:10px;font-weight:800">Cómo llegar al punto ' + (i + 1) + '</a>' : '') +
+              '</div>';
+          }).join('') + '</div>'
+      : '';
     return '<div style="margin-top:10px;background:#fff7ed;border:2px solid #fdba74;border-radius:14px;padding:10px 12px">' +
         '<div style="font-weight:800;color:#c2410c;margin-bottom:4px">⛽ Cuánto abastecer</div>' +
         linea('Tracto', gt) + linea('Generador', gg) + '</div>' +
-      (okUrl
+      (bloquePuntos ? bloquePuntos : okUrl
         ? '<a href="' + esc(url) + '" target="_blank" rel="noopener" class="grande" style="display:block;text-align:center;text-decoration:none;background:#047857;color:#fff;margin-top:10px;padding:14px;border-radius:12px;font-weight:800">📍 Cómo llegar a la planta</a>'
         : '<div class="ayuda" style="margin-top:10px;text-align:center">📍 Ubicación no registrada, consulta con la oficina.</div>');
   },

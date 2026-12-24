@@ -387,7 +387,15 @@ const FormConsolidadoServicio = {
         .concat(inicialIncompleto().length ? ['__inicial'] : [])
         .concat(recargasIncompletas().length ? ['__recargas'] : [])
         .concat(depositosSinConfirmar() ? ['__depositos'] : [])
-        .concat(motivoOtrosFalta() ? ['txtMotivoOtrosConsol'] : []);
+        .concat(motivoOtrosFalta() ? ['txtMotivoOtrosConsol'] : [])
+        .concat(motivoBonoFalta() ? ['txtBonoConsol'] : []);
+    }
+    // v148: si el bono no es el de BD_SERVICIOS, hace falta el motivo (solo Maestro puede cambiarlo).
+    function motivoBonoFalta() {
+      if (self._bonoRef === null || self._bonoRef === undefined) return false;
+      if (Math.abs(self._n(raiz.querySelector('#txtBonoConsol').value) - self._bonoRef) < 0.005) return false;
+      const m = raiz.querySelector('#txtMotivoBonoConsol');
+      return !(m && m.value.trim());
     }
     // Si se registra un monto en "Otros", el motivo es obligatorio.
     function motivoOtrosFalta() {
@@ -832,14 +840,34 @@ const FormConsolidadoServicio = {
         notaKm.textContent = 'No hay un viaje anterior registrado para este tracto: escribe el KM inicial. No puede ser mayor que el KM final.';
       }
       // Bono por destino (BD_SERVICIOS)
-      if (self._n(q('txtBonoConsol').value) === 0 && r.bono1 > 0) q('txtBonoConsol').value = r.bono1;
+      // v148: el bono sale fijo de BD_SERVICIOS (+ S/ 30 por punto de carga adicional).
+      // Solo el Maestro puede cambiarlo, y con motivo.
       const d2 = q('txtDestino2Consol').value.trim();
+      const hayD2 = d2 && d2 !== '-' && !/^PUNTOS ADICIONALES/i.test(d2);
+      const esNuevoConsol = !(r.consolidado && r.consolidado.form);
+      self._bonoRef = (r.destino1Encontrado && !hayD2) ? (Number(r.bono1) || 0) : null;
+      if (self._bonoRef !== null && (esNuevoConsol || self._n(q('txtBonoConsol').value) === 0)) q('txtBonoConsol').value = self._bonoRef;
+      else if (self._n(q('txtBonoConsol').value) === 0 && r.bono1 > 0) q('txtBonoConsol').value = r.bono1;
       let txtBono = r.destino1Encontrado
-        ? 'Bono de ' + esc(q('txtDestino1Consol').value) + ' según la hoja BD_SERVICIOS: ' + dinero(r.bono1) + '.'
+        ? 'Bono de ' + esc(q('txtDestino1Consol').value) + ' según la hoja BD_SERVICIOS: ' + dinero(r.bonoBase != null ? r.bonoBase : r.bono1) + '.'
         : 'El destino ' + esc(q('txtDestino1Consol').value) + ' no está en BD_SERVICIOS: escribe el bono.';
-      if (d2 && d2 !== '-') txtBono += ' Hay un segundo destino (' + esc(d2) + '): agrega su bono a mano' + (r.bono2 ? ' (referencia: ' + dinero(r.bono2) + ')' : '') + '.';
+      if (r.puntosAdicionales > 0) txtBono += ' + ' + r.puntosAdicionales + ' punto(s) de carga adicional(es) × S/ 30 = ' + dinero(r.bonoPuntos) + '.';
+      if (hayD2) txtBono += ' Hay un segundo destino (' + esc(d2) + '): agrega su bono a mano' + (r.bono2 ? ' (referencia: ' + dinero(r.bono2) + ')' : '') + '.';
+      const esMaestroB = !!(window.Sesion && Sesion.datos && Sesion.datos() && Sesion.datos().rol === 'MAESTRO');
+      if (self._bonoRef !== null) {
+        q('txtBonoConsol').readOnly = true;
+        q('txtBonoConsol').style.background = '#f1f5f9';
+        txtBono += ' <b>El bono queda fijo.</b>' + (esMaestroB ? ' <a href="#" id="lnkCambiarBonoConsol">✎ Cambiar (Maestro, con motivo)</a>' +
+          '<span id="cajaMotivoBonoConsol" style="display:none"> Motivo: <input id="txtMotivoBonoConsol" style="width:260px" placeholder="Por qué se cambia el bono"></span>' : '');
+      }
       notaBono.innerHTML = txtBono;
-      notaBono.classList.toggle('alerta', !r.destino1Encontrado || (d2 && d2 !== '-'));
+      notaBono.classList.toggle('alerta', !r.destino1Encontrado || hayD2);
+      const lnkB = q('lnkCambiarBonoConsol');
+      if (lnkB) lnkB.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        q('txtBonoConsol').readOnly = false; q('txtBonoConsol').style.background = '';
+        q('cajaMotivoBonoConsol').style.display = ''; q('txtMotivoBonoConsol').focus();
+      });
       // Depósitos adicionales del servicio (módulo Depósito). Cada uno se
       // confirma con su check; solo los confirmados suman al depositado.
       // Grifos usados antes (históricos de recargas) para la lista desplegable.

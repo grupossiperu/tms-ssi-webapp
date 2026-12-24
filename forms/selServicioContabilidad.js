@@ -381,7 +381,7 @@ const FormSelServicioContabilidad = {
           <td>${f['BOOKING'] || ''}${f['CODIGO SERVICIO'] ? '<div style="font-size:.7rem;color:#64748b">' + f['CODIGO SERVICIO'] + '</div>' : ''}</td>
           <td>${linea([f['CIUDAD DE RETIRO'], f['DEPOSITO DE RETIRO']].filter(Boolean).join(' · '), formatoFechaHora(f['FECHA DE RETIRO'], f['HORA DE RETIRO']))}</td>
           <td>${linea(f['DESTINO 1'], formatoFechaHora(f['FECHA DE POSICIONAMIENTO 1'], f['HORA DE POSICIONAMIENTO 1']))}</td>
-          <td>${f['PACKING'] || ''}</td>
+          <td>${f['PACKING'] || ''}${(function () { try { const p = JSON.parse(String(f['PUNTOS'] || '[]')); return p.length > 1 ? '<div><span class="badge-obs" style="background:#dcfce7;color:#166534" title="' + p.map(function (x, i) { return (i + 1) + '° ' + String(x.nombre || '').replace(/"/g, ''); }).join(' / ') + '">' + p.length + ' puntos</span></div>' : ''; } catch (e) { return ''; } })()}</td>
           <td>${d2 ? linea(d2, formatoFechaHora(f['FECHA DE POSICIONAMIENTO 2'], f['HORA DE POSICIONAMIENTO 2'])) : '-'}</td>
           <td>${linea(f['DEPOSITO DE DEVOLUCION'], fechaHoraOAviso(f['FECHA DE DEVOLUCION'], f['HORA DE DEVOLUCION']))}</td>
           <td>${obs ? '<span class="badge-obs">' + obs + '</span>' : ''}</td>

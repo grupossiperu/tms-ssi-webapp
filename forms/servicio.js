@@ -170,6 +170,17 @@ const FormServicio = {
             </table>
             <button type="button" class="btn-agregar-adic" id="btnAgregarDestinoAdic">+ Agregar destino</button>
           </div>
+          <div class="adic-bloque" id="bloquePuntos">
+            <div class="adic-tit">
+              <b>Puntos de carga <small>· solo si carga en varios puntos: el 1° es el de la planta/destino; desde el 2° cada uno es adicional (US$ 120 + IGV c/u · bono S/ 30 al conductor)</small></b>
+              <span class="total-venta" id="txtResumenPuntos"></span>
+            </div>
+            <table class="tabla-adic" id="tablaPuntos">
+              <thead><tr><th style="width:36px">#</th><th>Nombre del punto</th><th>Ubicación (link de Google Maps)</th><th style="width:30px"></th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <button type="button" class="btn-agregar-adic" id="btnAgregarPunto">+ Agregar punto de carga</button>
+          </div>
         </div>
       </div>
 
@@ -489,6 +500,7 @@ const FormServicio = {
       }
       self._cargarDestinosAdic(lista);
     }
+    if (typeof self._cargarPuntos === 'function') self._cargarPuntos(f['PUNTOS'] || '[]');
     set('cboDepositoRetiro', f['DEPOSITO DE RETIRO']);
     set('txtLugarPosicionamiento1', f['LUGAR DE POSICIONAMIENTO 1'] || f['DESTINO 1']);
     set('txtLugarPosicionamiento2', f['LUGAR DE POSICIONAMIENTO 2'] ||
@@ -608,7 +620,8 @@ const FormServicio = {
       viatico: v('txtViaticoServicio'), peaje: v('txtPeajeServicio'), cochera: v('txtCocheraServicio'),
       montoDepositar: v('txtMontoDepositadoServicio'), totalViaje: v('txtTotalViaje'),
       proveedor: !!(btnSi && btnSi.classList.contains('activo')),
-      nombreProveedor: v('cboProveedorServicio')
+      nombreProveedor: v('cboProveedorServicio'),
+      puntos: typeof this._leerPuntos === 'function' ? this._leerPuntos() : []
     };
     this._imprimirDatos(d);
   },
@@ -676,7 +689,8 @@ const FormServicio = {
       viatico: num('VIATICO'), peaje: num('PEAJE'), cochera: num('COCHERA'),
       montoDepositar: num('MONTO DEPOSITADO'), totalViaje: num('TOTAL POR VIAJE'),
       proveedor: txt('TIPO DE ABASTECIMIENTO').toUpperCase() === 'PROVEEDOR',
-      nombreProveedor: txt('PROVEEDOR')
+      nombreProveedor: txt('PROVEEDOR'),
+      puntos: (function () { try { const l = JSON.parse(f['PUNTOS'] || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } })()
     };
     this._imprimirDatos(d, ventana);
   },
@@ -722,7 +736,15 @@ const FormServicio = {
     const tablaViaje = '<table class="t"><thead><tr><th>Etapa</th><th>Lugar / depósito</th><th>Fecha</th><th>Hora</th></tr></thead><tbody>' +
       etapas.map(function (r) {
         return '<tr><td class="et">' + esc(r[0]) + '</td><td>' + (esc(r[1]) || '&nbsp;') + '</td><td>' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td></tr>';
-      }).join('') + '</tbody></table>';
+      }).join('') + '</tbody></table>' +
+      ((d.puntos || []).length > 1
+        ? '<table class="t" style="margin-top:6px"><thead><tr><th>#</th><th>Punto de carga</th><th>Ubicación</th></tr></thead><tbody>' +
+          d.puntos.map((p, i) => {
+            const u = this._urlMapa(p.url);
+            return '<tr><td class="et">' + (i + 1) + '°' + (i ? ' (adicional)' : '') + '</td><td>' + (esc(p.nombre) || '&nbsp;') + '</td><td>' +
+              (u ? '<a href="' + esc(u) + '">' + esc(p.url) + '</a>' : '') + '</td></tr>';
+          }).join('') + '</tbody></table>'
+        : '');
 
     // Si abastece un proveedor no se imprimen costos ni totales de combustible.
     const combustible = d.proveedor
@@ -1097,6 +1119,61 @@ const FormServicio = {
       (lista || []).forEach(function (d) { agregarDestinoAdic(d.destino, d.tarifa); });
       sincronizarDestino2();
     };
+
+    /* ---------- v148: puntos de carga múltiples ---------- */
+    const TARIFA_PUNTO = 120, BONO_PUNTO = 30;
+    const tbodyPuntos = raiz.querySelector('#tablaPuntos tbody');
+    function leerPuntos() {
+      return Array.from(tbodyPuntos.querySelectorAll('tr')).map(function (tr) {
+        return { nombre: tr.querySelector('.pto-nombre').value.trim().toUpperCase(), url: tr.querySelector('.pto-url').value.trim() };
+      }).filter(function (p) { return p.nombre || p.url; });
+    }
+    function esNew() { return String(raiz.querySelector('#cboClienteFacturacion').value || '').trim().toUpperCase() === 'NEW'; }
+    function actualizarPuntos() {
+      Array.from(tbodyPuntos.querySelectorAll('tr')).forEach(function (tr, i) { tr.querySelector('.pto-n').textContent = (i + 1) + '°'; });
+      const n = leerPuntos().length, adic = Math.max(0, n - 1);
+      const res = raiz.querySelector('#txtResumenPuntos');
+      res.textContent = n > 1 ? (n + ' puntos · ' + adic + ' adicional(es): US$ ' + (adic * TARIFA_PUNTO).toFixed(2) + ' + IGV' +
+        (esNew() ? ' (sobrecosto aparte)' : ' (va en la factura del viaje)') + ' · bono conductor S/ ' + (adic * BONO_PUNTO)) : '';
+      // Clientes distintos de NEW: el cobro va como destino adicional en la factura del viaje.
+      const filaCobro = Array.from(tbodyAdic.querySelectorAll('tr')).filter(function (tr) { return /^PUNTOS ADICIONALES/.test(tr.querySelector('.adic-destino').value.trim().toUpperCase()); })[0];
+      if (adic > 0 && !esNew()) {
+        const tr = filaCobro || agregarDestinoAdic();
+        tr.querySelector('.adic-destino').value = 'PUNTOS ADICIONALES (' + adic + ')';
+        tr.querySelector('.adic-tarifa').value = (adic * TARIFA_PUNTO).toFixed(2);
+        sincronizarDestino2();
+      } else if (filaCobro) { filaCobro.remove(); sincronizarDestino2(); }
+    }
+    function agregarPunto(nombre, url) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td class="pto-n" style="text-align:center;font-weight:700"></td>' +
+        '<td><input class="pto-nombre" autocomplete="off" placeholder="Ej. ACUACULTURA Y PESCA S.A.C"></td>' +
+        '<td><input class="pto-url" autocomplete="off" placeholder="https://maps.app.goo.gl/..."></td>' +
+        '<td><button type="button" class="btn-quitar-adic" title="Quitar punto">×</button></td>';
+      tr.querySelector('.pto-nombre').value = nombre || '';
+      tr.querySelector('.pto-url').value = url || '';
+      tr.querySelectorAll('input').forEach(function (i) { i.addEventListener('change', actualizarPuntos); });
+      tr.querySelector('.btn-quitar-adic').addEventListener('click', function () { tr.remove(); actualizarPuntos(); });
+      tbodyPuntos.appendChild(tr);
+      actualizarPuntos();
+      return tr;
+    }
+    raiz.querySelector('#btnAgregarPunto').addEventListener('click', function () {
+      if (!tbodyPuntos.querySelector('tr')) {
+        // El primer punto es el de la planta/destino: se propone con lo ya escrito.
+        agregarPunto(raiz.querySelector('#cboPackingServicio').value || raiz.querySelector('#cboDestino1Servicio').value, raiz.querySelector('#txtUbicacionPacking').value);
+      }
+      agregarPunto().querySelector('.pto-nombre').focus();
+    });
+    raiz.querySelector('#cboClienteFacturacion').addEventListener('change', actualizarPuntos);
+    self._leerPuntos = leerPuntos;
+    self._cargarPuntos = function (txt) {
+      tbodyPuntos.innerHTML = '';
+      let l = [];
+      try { l = typeof txt === 'string' ? JSON.parse(txt || '[]') : (txt || []); } catch (e) { l = []; }
+      (Array.isArray(l) ? l : []).forEach(function (p) { agregarPunto(p.nombre, p.url); });
+      actualizarPuntos();
+    };
     raiz.querySelector('#cboDestino1Servicio').addEventListener('input', sincronizarLugaresPosicionamiento);
     raiz.querySelector('#cboDestino1Servicio').addEventListener('change', sincronizarLugaresPosicionamiento);
 
@@ -1461,6 +1538,7 @@ const FormServicio = {
         destino1: v('cboDestino1Servicio'),
         destino2: v('cboDestino2Servicio'),
         destinosAdicionales: JSON.stringify(leerDestinosAdic()),
+        puntos: JSON.stringify(leerPuntos()),
         booking: v('txtBookingServicio'),
         contenedor: v('txtContenedorServicio'),
         depositoRetiro: v('cboDepositoRetiro'),
