@@ -1,0 +1,344 @@
+/**
+ * forms/programacion.js
+ * -------------------------------------------------------------------------
+ * Cuadro de PROGRAMACIÓN (Operaciones): los servicios por salir con los datos
+ * que se mandan al cliente (conductor, brevete, DNI, teléfono, tracto, carreta,
+ * citas, planta, depósitos). Filtros: fecha de retiro, cliente, estado, BK.
+ *
+ * Regla: entre los servicios PROGRAMADO / REPROGRAMADO no se puede repetir
+ * conductor, tracto, carreta, booking ni contenedor. Si hay repetidos el cuadro
+ * los marca en rojo, no deja copiar ni exportar, y cada fila tiene "Corregir"
+ * (abre el mismo formulario de "Editar datos" de Acarreo y vuelve aquí).
+ * Registrar servicio también bloquea grabar un dato repetido
+ * (FormProgramacion.validarAntesDeGrabar, llamado desde forms/servicio.js).
+ * Solo frontend: usa listarServiciosPendientes y listarDocumentos (CONDUCTORES).
+ * -------------------------------------------------------------------------
+ */
+const FormProgramacion = {
+  ACTIVOS: ['PROGRAMADO', 'REPROGRAMADO'],
+  CAMPOS: [
+    { col: 'CONDUCTOR', etq: 'Conductor' },
+    { col: 'PLACA TRACTO', etq: 'Tracto', placa: true },
+    { col: 'PLACA CARRETA', etq: 'Carreta', placa: true },
+    { col: 'BOOKING', etq: 'Booking' },
+    { col: 'N° CONTENEDOR', etq: 'Contenedor' }
+  ],
+
+  // ---------- utilidades ----------
+  _norm: function (v, placa) {
+    let s = String(v == null ? '' : v).toUpperCase().trim().replace(/\s+/g, ' ');
+    if (placa) s = s.replace(/[\s-]/g, '');
+    if (!s || /^(-+|SBK|S\/N|SN|POR ASIGNAR|PENDIENTE|NA|N\/A|0)$/.test(s)) return '';
+    return s;
+  },
+  _fecha: function (v) {
+    if (!v) return null;
+    if (v instanceof Date) return v;
+    const s = String(v);
+    let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+    const d = new Date(s);
+    return isNaN(d) ? null : d;
+  },
+  _iso: function (d) { return d ? d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') : ''; },
+  _dmy: function (d) { return d ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear() : ''; },
+  _fh: function (f, colF, colH) {
+    const d = this._fecha(f[colF]);
+    if (!d) return '';
+    const h = String(f[colH] || '').trim();
+    return this._dmy(d) + (h && h !== '-' ? ' ' + h.slice(0, 5) : '');
+  },
+  _lista: function (r) {
+    if (Array.isArray(r)) return r;
+    if (r && typeof r === 'object') return r.servicios || r.datos || r.filas || Object.values(r).find(Array.isArray) || [];
+    return [];
+  },
+
+  /** Devuelve { porFila: {fila: [{col, etq, valor, con:[códigos]}]}, total } de los repetidos entre activos. */
+  conflictos: function (servicios, extra) {
+    const self = this;
+    const act = servicios.filter(f => self.ACTIVOS.indexOf(String(f.ESTADO || '').toUpperCase().trim()) >= 0);
+    if (extra) act.push(extra);
+    const porFila = {};
+    let total = 0;
+    self.CAMPOS.forEach(function (c) {
+      const grupos = {};
+      act.forEach(function (f) {
+        const k = self._norm(f[c.col], c.placa);
+        if (!k) return;
+        (grupos[k] = grupos[k] || []).push(f);
+      });
+      Object.keys(grupos).forEach(function (k) {
+        const g = grupos[k];
+        if (g.length < 2) return;
+        total++;
+        g.forEach(function (f) {
+          const id = f._fila;
+          (porFila[id] = porFila[id] || []).push({
+            col: c.col, etq: c.etq, valor: f[c.col],
+            con: g.filter(o => o !== f).map(o => o['CODIGO SERVICIO'] || ('fila ' + o._fila))
+          });
+        });
+      });
+    });
+    return { porFila: porFila, total: total };
+  },
+
+  /**
+   * Llamado por FormServicio antes de grabar. payload = datos del formulario.
+   * Devuelve '' si está bien o el texto del error si repite datos de otro programado.
+   */
+  validarAntesDeGrabar: async function (payload, modoEdicion, filaEdicion) {
+    try {
+      const lista = this._lista(await llamarBackend('listarServiciosPendientes', { fechaDesde: '', fechaHasta: '' }));
+      if (!lista.length) return '';
+      let estado = 'PROGRAMADO';
+      if (modoEdicion) {
+        const yo = lista.find(f => String(f._fila) === String(filaEdicion));
+        estado = String((yo && yo.ESTADO) || '').toUpperCase().trim();
+      }
+      if (this.ACTIVOS.indexOf(estado) < 0) return '';
+      const otros = lista.filter(f => String(f._fila) !== String(filaEdicion));
+      const nuevo = {
+        _fila: '__nuevo', ESTADO: estado, 'CODIGO SERVICIO': 'este servicio',
+        CONDUCTOR: payload.conductor, 'PLACA TRACTO': payload.placaTracto, 'PLACA CARRETA': payload.placaCarreta,
+        BOOKING: payload.booking, 'N° CONTENEDOR': payload.contenedor
+      };
+      const c = this.conflictos(otros, nuevo).porFila['__nuevo'];
+      if (!c || !c.length) return '';
+      return 'No se puede grabar: estos datos ya están en otro servicio programado.\n' +
+        c.map(x => '• ' + x.etq + ' ' + x.valor + ' → ' + x.con.join(', ')).join('\n') +
+        '\n\nCorrige el dato aquí o el del otro servicio (Programación → Corregir, o Acarreo → Editar datos).';
+    } catch (e) {
+      return ''; // si no se pudo revisar, no se bloquea (el cuadro de Programación lo marcará)
+    }
+  },
+
+  // ---------- pantalla ----------
+  abrir: async function () {
+    const self = this;
+    const [rs, rd] = await Promise.all([
+      llamarBackend('listarServiciosPendientes', { fechaDesde: '', fechaHasta: '' }),
+      llamarBackend('listarDocumentos', { tipoEntidad: 'CONDUCTORES' }).catch(() => null)
+    ]);
+    self._serv = self._lista(rs);
+    if (!self._serv.length && !(Array.isArray(rs))) { mostrarMensaje('No se pudo cargar la programación.', 'error'); return; }
+    self._cond = ((rd && rd.entidades) || []).filter(c => !c._baja);
+
+    const hoy = self._iso(new Date());
+    const f0 = self._filtros || { desde: hoy, hasta: '', bk: '', clientes: [], estados: ['PROGRAMADO', 'REPROGRAMADO'] };
+    const html = `
+      <style>
+        .pg-barra{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin-bottom:8px}
+        .pg-barra .campo{margin:0;min-width:120px}
+        .pg-t{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.72rem}
+        .pg-t th{background:#1c3a5e;color:#fff;font-size:.66rem;padding:5px 4px;text-align:left;position:sticky;top:0;z-index:1}
+        .pg-t td{padding:5px 4px;border-bottom:1px solid #e5eaf0;vertical-align:top;overflow-wrap:anywhere}
+        .pg-t small{color:#64748b;display:block}
+        .pg-t tr.pg-mal td{background:#fef2f2}
+        .pg-rep{background:#dc2626;color:#fff;border-radius:4px;padding:0 4px;font-weight:700}
+        .pg-tag{display:inline-block;border-radius:6px;padding:0 5px;font-size:.62rem;font-weight:700;margin:1px 2px 0 0}
+        .pg-ct{background:#dbeafe;color:#1e40af}.pg-gas{background:#fee2e2;color:#b91c1c}.pg-pre{background:#dcfce7;color:#166534}
+        .pg-wrap{max-height:60vh;overflow-y:auto;overflow-x:hidden;border:1px solid #e1e6ec;border-radius:10px}
+        .pg-alerta{background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;border-radius:10px;padding:8px 12px;margin-bottom:8px;font-size:.8rem}
+        .pg-ok{background:#f0fdf4;border:1px solid #86efac;color:#166534;border-radius:10px;padding:6px 12px;margin-bottom:8px;font-size:.8rem}
+        .pg-btn{font-size:.68rem;padding:3px 7px;border-radius:6px;border:1px solid #dc2626;background:#fff;color:#dc2626;cursor:pointer;font-weight:700}
+        .pg-btn.sec{border-color:#94a3b8;color:#334155;font-weight:500}
+      </style>
+      <div class="pg-barra">
+        <div class="campo"><label>Retiro desde</label><input type="date" id="pgDesde" value="${f0.desde}"></div>
+        <div class="campo"><label>Retiro hasta</label><input type="date" id="pgHasta" value="${f0.hasta}"></div>
+        <div class="campo" style="min-width:180px"><label>Cliente</label><div id="pgCli"></div></div>
+        <div class="campo" style="min-width:180px"><label>Estado</label><div id="pgEst"></div></div>
+        <div class="campo" style="flex:1;min-width:160px"><label>BK / código / contenedor</label><input id="pgBk" value="${esc(f0.bk)}" autocomplete="off" style="text-transform:uppercase" placeholder="Buscar"></div>
+        <button class="boton-secundario" id="pgHoy" type="button">Hoy</button>
+        <button class="boton-secundario" id="pgTodo" type="button">Todas las fechas</button>
+      </div>
+      <div id="pgAviso"></div>
+      <div class="pg-wrap"><table class="pg-t">
+        <colgroup><col style="width:9%"><col style="width:9%"><col style="width:10%"><col style="width:9%"><col style="width:16%"><col style="width:9%"><col style="width:13%"><col style="width:9%"><col style="width:8%"><col style="width:8%"></colgroup>
+        <thead><tr><th>Cliente</th><th>Producto</th><th>Booking / código</th><th>Cita retiro</th><th>Conductor</th><th>Tracto / carreta</th><th>Posicionamiento / planta</th><th>Depósito retorno</th><th>Estado</th><th></th></tr></thead>
+        <tbody id="pgCuerpo"></tbody></table></div>
+      <div class="panel-footer" style="padding-top:10px;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span id="pgCuenta" style="font-size:.8rem;color:#475569"></span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="boton-secundario" id="pgRecargar" type="button">↻ Actualizar</button>
+          <button class="boton-primario" id="pgCopiar" type="button">📋 Copiar para correo / WhatsApp</button>
+          <button class="boton-primario" id="pgExcel" type="button">⬇ Exportar Excel</button>
+          <button class="boton-secundario" id="pgCerrar" type="button">Cerrar</button>
+        </span>
+      </div>`;
+
+    abrirPanel('Programación', html, function (raiz) {
+      self._raiz = raiz;
+      const $ = id => raiz.querySelector('#' + id);
+      const clientes = [...new Set(self._serv.map(f => String(f['CLIENTE PARA FACTURACIÓN'] || '').trim()).filter(Boolean))].sort();
+      const estados = [...new Set(self._serv.map(f => String(f.ESTADO || '').trim()).filter(Boolean))].sort();
+      self._msCli = crearMultiSelect($('pgCli'), { textoTodos: 'Todos', onChange: () => self._pintar() });
+      self._msCli.setOpciones(clientes);
+      self._msEst = crearMultiSelect($('pgEst'), { textoTodos: 'Todos', onChange: () => self._pintar() });
+      self._msEst.setOpciones(estados);
+      if (self._msCli.setValores && f0.clientes.length) self._msCli.setValores(f0.clientes);
+      if (self._msEst.setValores) self._msEst.setValores(f0.estados.filter(e => estados.indexOf(e) >= 0));
+      ['pgDesde', 'pgHasta'].forEach(id => $(id).addEventListener('change', () => self._pintar()));
+      $('pgBk').addEventListener('input', () => self._pintar());
+      $('pgHoy').addEventListener('click', () => { $('pgDesde').value = self._iso(new Date()); $('pgHasta').value = ''; self._pintar(); });
+      $('pgTodo').addEventListener('click', () => { $('pgDesde').value = ''; $('pgHasta').value = ''; self._pintar(); });
+      $('pgRecargar').addEventListener('click', () => { self._guardarFiltros(); self.abrir(); });
+      $('pgCerrar').addEventListener('click', () => { self._guardarFiltros(); cerrarPanel(); });
+      $('pgCopiar').addEventListener('click', () => self._copiar());
+      $('pgExcel').addEventListener('click', () => self._excel());
+      $('pgCuerpo').addEventListener('click', function (ev) {
+        const b = ev.target.closest('[data-corregir]'); if (!b) return;
+        self._guardarFiltros();
+        FormServicio.abrir(+b.dataset.corregir, { volver: () => FormProgramacion.abrir() });
+      });
+      self._pintar();
+    }, { ancho: true });
+  },
+
+  _guardarFiltros: function () {
+    const r = this._raiz; if (!r) return;
+    this._filtros = {
+      desde: r.querySelector('#pgDesde').value, hasta: r.querySelector('#pgHasta').value,
+      bk: r.querySelector('#pgBk').value,
+      clientes: this._msCli ? this._msCli.valores() : [], estados: this._msEst ? this._msEst.valores() : []
+    };
+  },
+
+  _datosCond: function (nombre) {
+    const pal = s => String(s || '').toUpperCase().split(/\s+/).filter(w => w.length > 2);
+    const p = pal(nombre);
+    let mejor = null, max = 1;
+    (this._cond || []).forEach(function (c) {
+      const q = pal(c.NOMBRE);
+      const n = p.filter(w => q.indexOf(w) >= 0).length;
+      if (n > max) { max = n; mejor = c; }
+    });
+    return mejor || {};
+  },
+
+  _visibles: function () {
+    const self = this, r = self._raiz;
+    const desde = r.querySelector('#pgDesde').value, hasta = r.querySelector('#pgHasta').value;
+    const bk = r.querySelector('#pgBk').value.toUpperCase().trim();
+    return self._serv.filter(function (f) {
+      const d = self._iso(self._fecha(f['FECHA DE RETIRO']));
+      if (desde && (!d || d < desde)) return false;
+      if (hasta && (!d || d > hasta)) return false;
+      if (!self._msCli.cumple(String(f['CLIENTE PARA FACTURACIÓN'] || '').trim())) return false;
+      if (!self._msEst.cumple(String(f.ESTADO || '').trim())) return false;
+      if (bk && [f.BOOKING, f['CODIGO SERVICIO'], f['N° CONTENEDOR']].join(' ').toUpperCase().indexOf(bk) < 0) return false;
+      return true;
+    }).sort(function (a, b) {
+      const fa = self._fecha(a['FECHA DE RETIRO']), fb = self._fecha(b['FECHA DE RETIRO']);
+      const ka = (fa ? self._iso(fa) : '9') + String(a['HORA DE RETIRO'] || ''), kb = (fb ? self._iso(fb) : '9') + String(b['HORA DE RETIRO'] || '');
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+  },
+
+  _filaPlana: function (f) {
+    const c = this._datosCond(f.CONDUCTOR);
+    const trat = String(f['TIPO DE TRATAMIENTO'] || '').toUpperCase();
+    const obs = String(f.OBSERVACION || '').toUpperCase();
+    return {
+      'Cliente': f['CLIENTE PARA FACTURACIÓN'] || '', 'Producto': f['TIPO DE PRODUCTO'] || '',
+      'Booking': f.BOOKING || '', 'Código': f['CODIGO SERVICIO'] || '', 'Contenedor': f['N° CONTENEDOR'] || '',
+      'Cita retiro': this._fh(f, 'FECHA DE RETIRO', 'HORA DE RETIRO'),
+      'Cold Treatment': /COLD|\bCT\b/.test(trat) ? 'Sí' : 'No', 'Gasificado': /GASIF/.test(obs) ? 'Sí' : 'No', 'Preenfriado': /PREENF/.test(obs) ? 'Sí' : 'No',
+      'Conductor': f.CONDUCTOR || '', 'Brevete': c.BREVETE || '', 'DNI': c.DNI || '', 'Teléfono': c.TELEFONO || '',
+      'Tracto': f['PLACA TRACTO'] || '', 'Carreta': f['PLACA CARRETA'] || '',
+      'Depósito retiro': f['DEPOSITO DE RETIRO'] || '',
+      'Posicionamiento': this._fh(f, 'FECHA DE POSICIONAMIENTO 1', 'HORA DE POSICIONAMIENTO 1'),
+      'Planta': f.PACKING || '', 'Depósito retorno': f['DEPOSITO DE DEVOLUCION'] || '', 'Zona': f['DESTINO 1'] || '',
+      'Estado': f.ESTADO || ''
+    };
+  },
+
+  _pintar: function () {
+    const self = this, r = self._raiz;
+    const conf = self.conflictos(self._serv);
+    self._conf = conf;
+    const vis = self._visibles();
+    self._vis = vis;
+    const rep = (f, col) => (conf.porFila[f._fila] || []).find(x => x.col === col);
+    const cel = (f, col, txt) => {
+      const x = rep(f, col);
+      return x ? '<span class="pg-rep" title="Repetido con ' + esc(x.con.join(', ')) + '">' + esc(txt) + '</span>' : esc(txt);
+    };
+    const filasMal = Object.keys(conf.porFila);
+    const aviso = r.querySelector('#pgAviso');
+    if (conf.total) {
+      const det = filasMal.map(id => {
+        const f = self._serv.find(s => String(s._fila) === String(id)); if (!f) return '';
+        return '<li><b>' + esc(f['CODIGO SERVICIO'] || 'fila ' + id) + '</b>: ' + conf.porFila[id].map(x => esc(x.etq + ' ' + x.valor) + ' (también en ' + esc(x.con.join(', ')) + ')').join('; ') +
+          ' <button class="pg-btn" data-corregir="' + f._fila + '">✎ Corregir</button></li>';
+      }).join('');
+      aviso.innerHTML = '<div class="pg-alerta"><b>⚠ Hay ' + conf.total + ' dato(s) repetido(s) entre servicios programados.</b> Corrígelos para poder copiar o exportar la programación.<ul style="margin:4px 0 0 18px;padding:0">' + det + '</ul></div>';
+      aviso.onclick = function (ev) { const b = ev.target.closest('[data-corregir]'); if (!b) return; self._guardarFiltros(); FormServicio.abrir(+b.dataset.corregir, { volver: () => FormProgramacion.abrir() }); };
+    } else {
+      aviso.innerHTML = '<div class="pg-ok">✓ Sin datos repetidos entre los servicios programados.</div>';
+    }
+    ['pgCopiar', 'pgExcel'].forEach(id => { const b = r.querySelector('#' + id); b.disabled = !!conf.total || !vis.length; b.style.opacity = b.disabled ? .5 : 1; b.title = conf.total ? 'Primero corrige los datos repetidos' : ''; });
+
+    r.querySelector('#pgCuerpo').innerHTML = vis.length ? vis.map(function (f) {
+      const p = self._filaPlana(f);
+      const mal = !!conf.porFila[f._fila];
+      const tags = (p['Cold Treatment'] === 'Sí' ? '<span class="pg-tag pg-ct">CT</span>' : '') + (p['Gasificado'] === 'Sí' ? '<span class="pg-tag pg-gas">GASIFICADO</span>' : '') + (p['Preenfriado'] === 'Sí' ? '<span class="pg-tag pg-pre">PREENFRIADO</span>' : '');
+      return '<tr class="' + (mal ? 'pg-mal' : '') + '">' +
+        '<td><b>' + esc(p.Cliente) + '</b><small>' + esc(p.Zona) + '</small></td>' +
+        '<td>' + esc(p.Producto) + '<br>' + tags + '</td>' +
+        '<td>' + cel(f, 'BOOKING', p.Booking || '—') + '<small>' + esc(p['Código']) + '</small><small>' + cel(f, 'N° CONTENEDOR', p.Contenedor || 'sin contenedor') + '</small></td>' +
+        '<td><b>' + esc(p['Cita retiro']) + '</b><small>' + esc(p['Depósito retiro']) + '</small></td>' +
+        '<td>' + cel(f, 'CONDUCTOR', p.Conductor || '—') + '<small>Brev. ' + esc(p.Brevete || '—') + ' · DNI ' + esc(p.DNI || '—') + '</small><small>Tel. ' + esc(p['Teléfono'] || '—') + '</small></td>' +
+        '<td>' + cel(f, 'PLACA TRACTO', p.Tracto || '—') + '<br>' + cel(f, 'PLACA CARRETA', p.Carreta || '—') + '</td>' +
+        '<td><b>' + esc(p.Posicionamiento) + '</b><small>' + esc(p.Planta) + '</small></td>' +
+        '<td>' + esc(p['Depósito retorno']) + '</td>' +
+        '<td>' + esc(p.Estado) + '</td>' +
+        '<td style="text-align:center"><button class="pg-btn' + (mal ? '' : ' sec') + '" data-corregir="' + f._fila + '" title="Abre Editar datos (igual que en Acarreo)">✎ ' + (mal ? 'Corregir' : 'Editar') + '</button></td></tr>';
+    }).join('') : '<tr><td colspan="10" style="text-align:center;color:#64748b;padding:18px">No hay servicios con estos filtros.</td></tr>';
+    r.querySelector('#pgCuenta').textContent = vis.length + ' servicio(s)';
+  },
+
+  COLS_COPIA: ['Cliente', 'Producto', 'Booking', 'Contenedor', 'Cita retiro', 'Cold Treatment', 'Gasificado', 'Preenfriado', 'Conductor', 'Brevete', 'DNI', 'Teléfono', 'Tracto', 'Carreta', 'Depósito retiro', 'Posicionamiento', 'Planta', 'Depósito retorno', 'Zona'],
+
+  _copiar: async function () {
+    if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
+    const cols = this.COLS_COPIA, filas = this._vis.map(f => this._filaPlana(f));
+    const th = 'background:#1c3a5e;color:#fff;padding:5px 7px;border:1px solid #94a3b8;font-family:Calibri,Arial;font-size:11px';
+    const td = 'padding:4px 7px;border:1px solid #94a3b8;font-family:Calibri,Arial;font-size:11px;text-align:center';
+    const html = '<table style="border-collapse:collapse"><tr><th colspan="' + cols.length + '" style="' + th + ';background:#f59e0b;color:#000">TRANSPORTES SSI SAC - 20603169221</th></tr><tr>' +
+      cols.map(c => '<th style="' + th + '">' + esc(c) + '</th>').join('') + '</tr>' +
+      filas.map(p => '<tr>' + cols.map(c => '<td style="' + td + '">' + esc(p[c]) + '</td>').join('') + '</tr>').join('') + '</table>';
+    const txt = cols.join('\t') + '\n' + filas.map(p => cols.map(c => p[c]).join('\t')).join('\n');
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([txt], { type: 'text/plain' }) })]);
+    } catch (e) {
+      const d = document.createElement('div'); d.innerHTML = html; d.style.position = 'fixed'; d.style.left = '-9999px'; document.body.appendChild(d);
+      const rg = document.createRange(); rg.selectNode(d); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); document.execCommand('copy'); s.removeAllRanges(); d.remove();
+    }
+    mostrarMensaje('Programación copiada (' + filas.length + ' servicios). Pégala en el correo o WhatsApp.', 'exito');
+  },
+
+  _cargarSheetJS: function () {
+    if (window.XLSX) return Promise.resolve();
+    return new Promise(function (ok, mal) {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+      s.onload = ok; s.onerror = mal; document.head.appendChild(s);
+    });
+  },
+
+  _excel: async function () {
+    if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
+    try { await this._cargarSheetJS(); } catch (e) { mostrarMensaje('No se pudo cargar el generador de Excel.', 'error'); return; }
+    const cols = this.COLS_COPIA.concat(['Código', 'Estado']);
+    const aoa = [cols].concat(this._vis.map(f => { const p = this._filaPlana(f); return cols.map(c => p[c]); }));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = cols.map(c => ({ wch: Math.max(10, c.length + 2) }));
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: cols.length - 1 } }) };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Programación');
+    XLSX.writeFile(wb, 'PROGRAMACION SSI ' + this._dmy(new Date()).replace(/\//g, '-') + '.xlsx');
+  }
+};

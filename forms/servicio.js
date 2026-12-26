@@ -16,7 +16,9 @@ const FormServicio = {
   _modoEdicion: false,
   _filaEdicion: null,
 
-  abrir: async function (filaEdicion) {
+  abrir: async function (filaEdicion, opts) {
+    // opts.volver: función a llamar después de grabar (p. ej. volver a Programación)
+    this._volver = (opts && typeof opts.volver === 'function') ? opts.volver : null;
     const datos = await llamarBackend('datosIniciales_Servicio', {});
     this._datos = datos;
     this._modoEdicion = !!filaEdicion;
@@ -1445,6 +1447,19 @@ const FormServicio = {
     wireAgregarValorMaestro('btnAgregarPacking', 'cboPackingServicio', 'agregarPacking', 'packing', 'lst-packing');
     wireAgregarValorMaestro('btnAgregarModeloThermo', 'cboModeloThermoregistro', 'agregarModeloThermoregistro', 'modelo de thermoregistro', 'lst-modeloThermo');
 
+    // Regla: si la carga es UVA, el tratamiento es COLD TREATMENT (CT).
+    (function () {
+      const prod = document.getElementById('cboTipoProductoServicio');
+      const trat = document.getElementById('cboTipoTratamiento');
+      if (!prod || !trat) return;
+      prod.addEventListener('change', function () {
+        if (/^UVAS?$/.test(String(prod.value || '').toUpperCase().trim())) {
+          trat.value = 'COLD TREATMENT (CT)';
+          trat.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+    })();
+
     // Reefer o Dry: si es DRY no hay generador, así que se bloquea (y
     // limpia) el campo de Galones genset.
     raiz.querySelector('#cboReeferDry').addEventListener('change', function () {
@@ -1592,6 +1607,13 @@ const FormServicio = {
         filaEdicion: self._filaEdicion
       };
 
+      // Regla de Programación: los programados no pueden repetir conductor,
+      // tracto, carreta, booking ni contenedor entre ellos.
+      if (typeof FormProgramacion !== 'undefined') {
+        const errRep = await FormProgramacion.validarAntesDeGrabar(payload, self._modoEdicion, self._filaEdicion);
+        if (errRep) { mostrarMensaje(errRep, 'error'); return; }
+      }
+
       const resp = await llamarBackend('grabarServicio', payload);
 
       if (!resp.ok) {
@@ -1603,7 +1625,9 @@ const FormServicio = {
       }
 
       mostrarMensaje(resp.mensaje, 'exito');
-      if (self._modoEdicion && typeof FormSelServicioContabilidad !== 'undefined') {
+      if (self._volver) {
+        const v = self._volver; self._volver = null; v();
+      } else if (self._modoEdicion && typeof FormSelServicioContabilidad !== 'undefined') {
         FormSelServicioContabilidad.abrir();
       } else {
         cerrarPanel();
