@@ -143,6 +143,8 @@ const FormProgramacion = {
         .pg-alerta{background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;border-radius:10px;padding:8px 12px;margin-bottom:8px;font-size:.8rem}
         .pg-ok{background:#f0fdf4;border:1px solid #86efac;color:#166534;border-radius:10px;padding:6px 12px;margin-bottom:8px;font-size:.8rem}
         .pg-btn{font-size:.68rem;padding:3px 7px;border-radius:6px;border:1px solid #dc2626;background:#fff;color:#dc2626;cursor:pointer;font-weight:700}
+        .pg-t td.pg-cond{font-weight:700;color:#0f172a;font-size:.76rem}
+        .pg-t td.pg-dato{font-weight:600;color:#0f172a;font-size:.76rem}
         .pg-btn.sec{border-color:#94a3b8;color:#334155;font-weight:500}
       </style>
       <div class="pg-barra">
@@ -156,14 +158,15 @@ const FormProgramacion = {
       </div>
       <div id="pgAviso"></div>
       <div class="pg-wrap"><table class="pg-t">
-        <colgroup><col style="width:9%"><col style="width:9%"><col style="width:10%"><col style="width:9%"><col style="width:16%"><col style="width:9%"><col style="width:13%"><col style="width:9%"><col style="width:8%"><col style="width:8%"></colgroup>
-        <thead><tr><th>Cliente</th><th>Producto</th><th>Booking / código</th><th>Cita retiro</th><th>Conductor</th><th>Tracto / carreta</th><th>Posicionamiento / planta</th><th>Depósito retorno</th><th>Estado</th><th></th></tr></thead>
+        <colgroup><col style="width:6%"><col style="width:6%"><col style="width:8%"><col style="width:7%"><col style="width:9%"><col style="width:14%"><col style="width:7%"><col style="width:6%"><col style="width:7%"><col style="width:5%"><col style="width:5%"><col style="width:10%"><col style="width:5%"><col style="width:5%"></colgroup>
+        <thead><tr><th>Cliente</th><th>Producto</th><th>Booking</th><th>Cita retiro</th><th>Empresa de transporte</th><th>Conductor</th><th>Brevete</th><th>DNI</th><th>Teléfono</th><th>Tracto</th><th>Carreta</th><th>Posicionamiento / planta</th><th>Estado</th><th></th></tr></thead>
         <tbody id="pgCuerpo"></tbody></table></div>
       <div class="panel-footer" style="padding-top:10px;justify-content:space-between;gap:8px;flex-wrap:wrap">
         <span id="pgCuenta" style="font-size:.8rem;color:#475569"></span>
         <span style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="boton-secundario" id="pgRecargar" type="button">↻ Actualizar</button>
-          <button class="boton-primario" id="pgCopiar" type="button">📋 Copiar para correo / WhatsApp</button>
+          <button class="boton-primario" id="pgImagen" type="button">📷 Copiar imagen para WhatsApp</button>
+          <button class="boton-secundario" id="pgCopiar" type="button">📋 Copiar tabla para correo</button>
           <button class="boton-primario" id="pgExcel" type="button">⬇ Exportar Excel</button>
           <button class="boton-secundario" id="pgCerrar" type="button">Cerrar</button>
         </span>
@@ -187,6 +190,7 @@ const FormProgramacion = {
       $('pgRecargar').addEventListener('click', () => { self._guardarFiltros(); self.abrir(); });
       $('pgCerrar').addEventListener('click', () => { self._guardarFiltros(); cerrarPanel(); });
       $('pgCopiar').addEventListener('click', () => self._copiar());
+      $('pgImagen').addEventListener('click', () => self._imagen());
       $('pgExcel').addEventListener('click', () => self._excel());
       $('pgCuerpo').addEventListener('click', function (ev) {
         const b = ev.target.closest('[data-corregir]'); if (!b) return;
@@ -241,7 +245,9 @@ const FormProgramacion = {
     const c = this._datosCond(f.CONDUCTOR);
     const trat = String(f['TIPO DE TRATAMIENTO'] || '').toUpperCase();
     const obs = String(f.OBSERVACION || '').toUpperCase();
+    const emp = String(f['EMPRESA QUE DIO EL SERVICIO'] || 'TRANSPORTES SSI S.A.C.').trim();
     return {
+      'Empresa de transporte': emp, 'RUC transporte': /SSI/i.test(emp) ? '20603169221' : '',
       'Cliente': f['CLIENTE PARA FACTURACIÓN'] || '', 'Producto': f['TIPO DE PRODUCTO'] || '',
       'Booking': f.BOOKING || '', 'Código': f['CODIGO SERVICIO'] || '', 'Contenedor': f['N° CONTENEDOR'] || '',
       'Cita retiro': this._fh(f, 'FECHA DE RETIRO', 'HORA DE RETIRO'),
@@ -279,7 +285,7 @@ const FormProgramacion = {
     } else {
       aviso.innerHTML = '<div class="pg-ok">✓ Sin datos repetidos entre los servicios programados.</div>';
     }
-    ['pgCopiar', 'pgExcel'].forEach(id => { const b = r.querySelector('#' + id); b.disabled = !!conf.total || !vis.length; b.style.opacity = b.disabled ? .5 : 1; b.title = conf.total ? 'Primero corrige los datos repetidos' : ''; });
+    ['pgCopiar', 'pgExcel', 'pgImagen'].forEach(id => { const b = r.querySelector('#' + id); b.disabled = !!conf.total || !vis.length; b.style.opacity = b.disabled ? .5 : 1; b.title = conf.total ? 'Primero corrige los datos repetidos' : ''; });
 
     r.querySelector('#pgCuerpo').innerHTML = vis.length ? vis.map(function (f) {
       const p = self._filaPlana(f);
@@ -288,29 +294,93 @@ const FormProgramacion = {
       return '<tr class="' + (mal ? 'pg-mal' : '') + '">' +
         '<td><b>' + esc(p.Cliente) + '</b><small>' + esc(p.Zona) + '</small></td>' +
         '<td>' + esc(p.Producto) + '<br>' + tags + '</td>' +
-        '<td>' + cel(f, 'BOOKING', p.Booking || '—') + '<small>' + esc(p['Código']) + '</small><small>' + cel(f, 'N° CONTENEDOR', p.Contenedor || 'sin contenedor') + '</small></td>' +
+        '<td>' + cel(f, 'BOOKING', p.Booking || '—') + (p.Contenedor ? '<small>' + cel(f, 'N° CONTENEDOR', p.Contenedor) + '</small>' : '') + '</td>' +
         '<td><b>' + esc(p['Cita retiro']) + '</b><small>' + esc(p['Depósito retiro']) + '</small></td>' +
-        '<td>' + cel(f, 'CONDUCTOR', p.Conductor || '—') + '<small>Brev. ' + esc(p.Brevete || '—') + ' · DNI ' + esc(p.DNI || '—') + '</small><small>Tel. ' + esc(p['Teléfono'] || '—') + '</small></td>' +
-        '<td>' + cel(f, 'PLACA TRACTO', p.Tracto || '—') + '<br>' + cel(f, 'PLACA CARRETA', p.Carreta || '—') + '</td>' +
-        '<td><b>' + esc(p.Posicionamiento) + '</b><small>' + esc(p.Planta) + '</small></td>' +
-        '<td>' + esc(p['Depósito retorno']) + '</td>' +
+        '<td><b>' + esc(p['Empresa de transporte']) + '</b>' + (p['RUC transporte'] ? '<small>RUC ' + p['RUC transporte'] + '</small>' : '') + '</td>' +
+        '<td class="pg-cond">' + cel(f, 'CONDUCTOR', p.Conductor || '—') + '</td>' +
+        '<td class="pg-dato">' + esc(p.Brevete || '—') + '</td>' +
+        '<td class="pg-dato">' + esc(p.DNI || '—') + '</td>' +
+        '<td class="pg-dato">' + esc(p['Teléfono'] || '—') + '</td>' +
+        '<td class="pg-dato">' + cel(f, 'PLACA TRACTO', p.Tracto || '—') + '</td>' +
+        '<td class="pg-dato">' + cel(f, 'PLACA CARRETA', p.Carreta || '—') + '</td>' +
+        '<td><b>' + esc(p.Posicionamiento) + '</b><small>' + esc(p.Planta) + '</small><small>Retorno: ' + esc(p['Depósito retorno'] || '—') + '</small></td>' +
         '<td>' + esc(p.Estado) + '</td>' +
         '<td style="text-align:center"><button class="pg-btn' + (mal ? '' : ' sec') + '" data-corregir="' + f._fila + '" title="Abre Editar datos (igual que en Acarreo)">✎ ' + (mal ? 'Corregir' : 'Editar') + '</button></td></tr>';
-    }).join('') : '<tr><td colspan="10" style="text-align:center;color:#64748b;padding:18px">No hay servicios con estos filtros.</td></tr>';
+    }).join('') : '<tr><td colspan="14"style="text-align:center;color:#64748b;padding:18px">No hay servicios con estos filtros.</td></tr>';
     r.querySelector('#pgCuenta').textContent = vis.length + ' servicio(s)';
   },
 
-  COLS_COPIA: ['Cliente', 'Producto', 'Booking', 'Contenedor', 'Cita retiro', 'Cold Treatment', 'Gasificado', 'Preenfriado', 'Conductor', 'Brevete', 'DNI', 'Teléfono', 'Tracto', 'Carreta', 'Depósito retiro', 'Posicionamiento', 'Planta', 'Depósito retorno', 'Zona'],
+  // Lo que se manda al cliente (imagen para WhatsApp y tabla para correo)
+  COLS_COPIA: ['Conductor', 'Brevete', 'DNI', 'Tracto', 'Carreta', 'Teléfono', 'Booking', 'Cita retiro'],
+  ETQ_COPIA: { 'Tracto': 'TRACTOS', 'Carreta': 'CARRETAS', 'Cita retiro': 'RETIRO' },
+  // Columnas del Excel (todo)
+  COLS_EXCEL: ['Empresa de transporte', 'RUC transporte', 'Cliente', 'Producto', 'Booking', 'Contenedor', 'Cita retiro', 'Cold Treatment', 'Gasificado', 'Preenfriado', 'Conductor', 'Brevete', 'DNI', 'Teléfono', 'Tracto', 'Carreta', 'Depósito retiro', 'Posicionamiento', 'Planta', 'Depósito retorno', 'Zona', 'Estado'],
+
+  _tituloCopia: function () {
+    const emps = [...new Set(this._vis.map(f => { const p = this._filaPlana(f); return (p['Empresa de transporte'] + (p['RUC transporte'] ? ' - ' + p['RUC transporte'] : '')).toUpperCase(); }))];
+    return emps.length === 1 ? emps[0].replace('S.A.C.', 'SAC') : 'TRANSPORTES SSI SAC - 20603169221';
+  },
+
+  /** Dibuja la tabla (como la que se manda al cliente) en un PNG y la copia al portapapeles. */
+  _imagen: async function () {
+    if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
+    const cols = this.COLS_COPIA, et = this.ETQ_COPIA;
+    const filas = this._vis.map(f => this._filaPlana(f));
+    const esc2 = 2, pad = 14, altoFila = 30, altoTit = 34;
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d');
+    const fuente = (b, t) => (b ? 'bold ' : '') + t + 'px Calibri, Arial, sans-serif';
+    cx.font = fuente(true, 15);
+    const anchos = cols.map(c => {
+      let w = cx.measureText((et[c] || c).toUpperCase()).width;
+      filas.forEach(p => { w = Math.max(w, cx.measureText(String(p[c] || '')).width); });
+      cx.font = fuente(true, 15);
+      return Math.ceil(w) + pad * 2;
+    });
+    const W = anchos.reduce((a, b) => a + b, 0), H = altoTit + altoFila * (filas.length + 1);
+    cv.width = (W + 2) * esc2; cv.height = (H + 2) * esc2;
+    cx.scale(esc2, esc2); cx.translate(1, 1);
+    cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+    cx.textBaseline = 'middle'; cx.textAlign = 'center'; cx.strokeStyle = '#9ca3af'; cx.lineWidth = 1;
+    // título
+    cx.fillStyle = '#ffc000'; cx.fillRect(0, 0, W, altoTit); cx.strokeRect(0, 0, W, altoTit);
+    cx.fillStyle = '#000'; cx.font = fuente(true, 17); cx.fillText(this._tituloCopia(), W / 2, altoTit / 2);
+    // encabezado
+    let x = 0, y = altoTit;
+    cols.forEach((c, i) => {
+      cx.fillStyle = '#fce4d6'; cx.fillRect(x, y, anchos[i], altoFila); cx.strokeRect(x, y, anchos[i], altoFila);
+      cx.fillStyle = '#000'; cx.font = fuente(true, 15); cx.fillText((et[c] || c).toUpperCase(), x + anchos[i] / 2, y + altoFila / 2);
+      x += anchos[i];
+    });
+    // filas
+    filas.forEach(p => {
+      y += altoFila; x = 0;
+      cols.forEach((c, i) => {
+        cx.fillStyle = '#fff'; cx.fillRect(x, y, anchos[i], altoFila); cx.strokeRect(x, y, anchos[i], altoFila);
+        cx.fillStyle = '#000'; cx.font = fuente(true, 15);
+        cx.fillText(String(p[c] || ''), x + anchos[i] / 2, y + altoFila / 2);
+        x += anchos[i];
+      });
+    });
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      mostrarMensaje('Imagen copiada (' + filas.length + ' servicios). Pégala en WhatsApp con Ctrl+V.', 'exito');
+    } catch (e) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = 'PROGRAMACION SSI ' + this._dmy(new Date()).replace(/\//g, '-') + '.png'; a.click();
+      mostrarMensaje('No se pudo copiar al portapapeles: se descargó la imagen para enviarla por WhatsApp.', 'exito');
+    }
+  },
 
   _copiar: async function () {
     if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
-    const cols = this.COLS_COPIA, filas = this._vis.map(f => this._filaPlana(f));
-    const th = 'background:#1c3a5e;color:#fff;padding:5px 7px;border:1px solid #94a3b8;font-family:Calibri,Arial;font-size:11px';
-    const td = 'padding:4px 7px;border:1px solid #94a3b8;font-family:Calibri,Arial;font-size:11px;text-align:center';
-    const html = '<table style="border-collapse:collapse"><tr><th colspan="' + cols.length + '" style="' + th + ';background:#f59e0b;color:#000">TRANSPORTES SSI SAC - 20603169221</th></tr><tr>' +
-      cols.map(c => '<th style="' + th + '">' + esc(c) + '</th>').join('') + '</tr>' +
+    const cols = this.COLS_COPIA, et = this.ETQ_COPIA, filas = this._vis.map(f => this._filaPlana(f));
+    const th = 'background:#fce4d6;color:#000;padding:5px 9px;border:1px solid #9ca3af;font-family:Calibri,Arial;font-size:12px';
+    const td = 'padding:4px 9px;border:1px solid #9ca3af;font-family:Calibri,Arial;font-size:12px;text-align:center;font-weight:bold';
+    const html = '<table style="border-collapse:collapse"><tr><th colspan="' + cols.length + '" style="' + th + ';background:#ffc000">' + esc(this._tituloCopia()) + '</th></tr><tr>' +
+      cols.map(c => '<th style="' + th + '">' + esc((et[c] || c).toUpperCase()) + '</th>').join('') + '</tr>' +
       filas.map(p => '<tr>' + cols.map(c => '<td style="' + td + '">' + esc(p[c]) + '</td>').join('') + '</tr>').join('') + '</table>';
-    const txt = cols.join('\t') + '\n' + filas.map(p => cols.map(c => p[c]).join('\t')).join('\n');
+    const txt = this._tituloCopia() + '\n' + cols.map(c => (et[c] || c).toUpperCase()).join('\t') + '\n' + filas.map(p => cols.map(c => p[c]).join('\t')).join('\n');
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([txt], { type: 'text/plain' }) })]);
     } catch (e) {
@@ -332,7 +402,7 @@ const FormProgramacion = {
   _excel: async function () {
     if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
     try { await this._cargarSheetJS(); } catch (e) { mostrarMensaje('No se pudo cargar el generador de Excel.', 'error'); return; }
-    const cols = this.COLS_COPIA.concat(['Código', 'Estado']);
+    const cols = this.COLS_EXCEL;
     const aoa = [cols].concat(this._vis.map(f => { const p = this._filaPlana(f); return cols.map(c => p[c]); }));
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = cols.map(c => ({ wch: Math.max(10, c.length + 2) }));
