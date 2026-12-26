@@ -166,6 +166,7 @@ const FormProgramacion = {
         <span style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="boton-secundario" id="pgRecargar" type="button">↻ Actualizar</button>
           <button class="boton-primario" id="pgImagen" type="button">📷 Copiar imagen para WhatsApp</button>
+          <button class="boton-primario" id="pgTexto" type="button">📝 Copiar texto por BK</button>
           <button class="boton-secundario" id="pgCopiar" type="button">📋 Copiar tabla para correo</button>
           <button class="boton-primario" id="pgExcel" type="button">⬇ Exportar Excel</button>
           <button class="boton-secundario" id="pgCerrar" type="button">Cerrar</button>
@@ -191,6 +192,7 @@ const FormProgramacion = {
       $('pgCerrar').addEventListener('click', () => { self._guardarFiltros(); cerrarPanel(); });
       $('pgCopiar').addEventListener('click', () => self._copiar());
       $('pgImagen').addEventListener('click', () => self._imagen());
+      $('pgTexto').addEventListener('click', () => self._copiarTexto());
       $('pgExcel').addEventListener('click', () => self._excel());
       $('pgCuerpo').addEventListener('click', function (ev) {
         const b = ev.target.closest('[data-corregir]'); if (!b) return;
@@ -285,7 +287,7 @@ const FormProgramacion = {
     } else {
       aviso.innerHTML = '<div class="pg-ok">✓ Sin datos repetidos entre los servicios programados.</div>';
     }
-    ['pgCopiar', 'pgExcel', 'pgImagen'].forEach(id => { const b = r.querySelector('#' + id); b.disabled = !!conf.total || !vis.length; b.style.opacity = b.disabled ? .5 : 1; b.title = conf.total ? 'Primero corrige los datos repetidos' : ''; });
+    ['pgCopiar', 'pgExcel', 'pgImagen', 'pgTexto'].forEach(id => { const b = r.querySelector('#' + id); b.disabled = !!conf.total || !vis.length; b.style.opacity = b.disabled ? .5 : 1; b.title = conf.total ? 'Primero corrige los datos repetidos' : ''; });
 
     r.querySelector('#pgCuerpo').innerHTML = vis.length ? vis.map(function (f) {
       const p = self._filaPlana(f);
@@ -321,50 +323,115 @@ const FormProgramacion = {
     return emps.length === 1 ? emps[0].replace('S.A.C.', 'SAC') : 'TRANSPORTES SSI SAC - 20603169221';
   },
 
-  /** Dibuja la tabla (como la que se manda al cliente) en un PNG y la copia al portapapeles. */
-  _imagen: async function () {
-    if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
-    const cols = this.COLS_COPIA, et = this.ETQ_COPIA;
+  /** Celdas de la imagen (igual que la tabla de la pantalla, sin el botón Editar). */
+  COLS_IMG: [
+    { t: 'Cliente', w: 70 }, { t: 'Producto', w: 95 }, { t: 'Booking', w: 115 }, { t: 'Cita retiro', w: 125 },
+    { t: 'Empresa de transporte', w: 150 }, { t: 'Conductor', w: 230 }, { t: 'Brevete', w: 100 }, { t: 'DNI', w: 85 },
+    { t: 'Teléfono', w: 95 }, { t: 'Tracto', w: 75 }, { t: 'Carreta', w: 75 }, { t: 'Posicionamiento / planta', w: 185 }, { t: 'Estado', w: 105 }
+  ],
+  _celdasImg: function (p) {
+    const B = t => ({ t: t || '—', b: true }), N = t => ({ t: t || '—' }), S = t => ({ t: t, s: true });
+    const tags = [p['Cold Treatment'] === 'Sí' ? 'CT' : '', p['Gasificado'] === 'Sí' ? 'GASIFICADO' : '', p['Preenfriado'] === 'Sí' ? 'PREENFRIADO' : ''].filter(Boolean).join(' · ');
+    return [
+      [B(p.Cliente), S(p.Zona)],
+      [N(p.Producto)].concat(tags ? [{ t: tags, s: true, c: '#1e40af', b: true }] : []),
+      [N(p.Booking)].concat(p.Contenedor ? [S(p.Contenedor)] : []),
+      [B(p['Cita retiro']), S(p['Depósito retiro'])],
+      [B(p['Empresa de transporte'])].concat(p['RUC transporte'] ? [S('RUC ' + p['RUC transporte'])] : []),
+      [B(p.Conductor)], [B(p.Brevete)], [B(p.DNI)], [B(p['Teléfono'])], [B(p.Tracto)], [B(p.Carreta)],
+      [B(p.Posicionamiento), S(p.Planta), S('Retorno: ' + (p['Depósito retorno'] || '—'))],
+      [N(p.Estado)]
+    ];
+  },
+
+  /** Texto para WhatsApp: un bloque por BK. */
+  _textoWsp: function () {
     const filas = this._vis.map(f => this._filaPlana(f));
-    const esc2 = 2, pad = 14, altoFila = 30, altoTit = 34;
-    const cv = document.createElement('canvas'), cx = cv.getContext('2d');
-    const fuente = (b, t) => (b ? 'bold ' : '') + t + 'px Calibri, Arial, sans-serif';
-    cx.font = fuente(true, 15);
-    const anchos = cols.map(c => {
-      let w = cx.measureText((et[c] || c).toUpperCase()).width;
-      filas.forEach(p => { w = Math.max(w, cx.measureText(String(p[c] || '')).width); });
-      cx.font = fuente(true, 15);
-      return Math.ceil(w) + pad * 2;
-    });
-    const W = anchos.reduce((a, b) => a + b, 0), H = altoTit + altoFila * (filas.length + 1);
-    cv.width = (W + 2) * esc2; cv.height = (H + 2) * esc2;
-    cx.scale(esc2, esc2); cx.translate(1, 1);
-    cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
-    cx.textBaseline = 'middle'; cx.textAlign = 'center'; cx.strokeStyle = '#9ca3af'; cx.lineWidth = 1;
-    // título
-    cx.fillStyle = '#ffc000'; cx.fillRect(0, 0, W, altoTit); cx.strokeRect(0, 0, W, altoTit);
-    cx.fillStyle = '#000'; cx.font = fuente(true, 17); cx.fillText(this._tituloCopia(), W / 2, altoTit / 2);
-    // encabezado
-    let x = 0, y = altoTit;
-    cols.forEach((c, i) => {
-      cx.fillStyle = '#fce4d6'; cx.fillRect(x, y, anchos[i], altoFila); cx.strokeRect(x, y, anchos[i], altoFila);
-      cx.fillStyle = '#000'; cx.font = fuente(true, 15); cx.fillText((et[c] || c).toUpperCase(), x + anchos[i] / 2, y + altoFila / 2);
-      x += anchos[i];
-    });
-    // filas
-    filas.forEach(p => {
-      y += altoFila; x = 0;
-      cols.forEach((c, i) => {
-        cx.fillStyle = '#fff'; cx.fillRect(x, y, anchos[i], altoFila); cx.strokeRect(x, y, anchos[i], altoFila);
-        cx.fillStyle = '#000'; cx.font = fuente(true, 15);
-        cx.fillText(String(p[c] || ''), x + anchos[i] / 2, y + altoFila / 2);
-        x += anchos[i];
+    const porBk = {};
+    filas.forEach(p => { const k = p.Booking || 'SIN BK'; (porBk[k] = porBk[k] || []).push(p); });
+    const lin = ['*PROGRAMACIÓN · ' + this._tituloCopia() + '*', ''];
+    Object.keys(porBk).forEach(bk => {
+      const g = porBk[bk], p0 = g[0];
+      const tags = [p0['Cold Treatment'] === 'Sí' ? 'CT' : '', p0['Gasificado'] === 'Sí' ? 'GASIFICADO' : '', p0['Preenfriado'] === 'Sí' ? 'PREENFRIADO' : ''].filter(Boolean).join(', ');
+      lin.push('*BK: ' + bk + '*' + (p0.Cliente ? ' · ' + p0.Cliente : '') + (p0.Producto ? ' · ' + p0.Producto : '') + (tags ? ' (' + tags + ')' : ''));
+      g.forEach(p => {
+        lin.push('🚛 Conductor: *' + p.Conductor + '*');
+        lin.push('Brevete: ' + (p.Brevete || '—') + ' · DNI: ' + (p.DNI || '—'));
+        lin.push('Teléfono: ' + (p['Teléfono'] || '—'));
+        lin.push('Tracto: ' + (p.Tracto || '—') + ' · Carreta: ' + (p.Carreta || '—'));
+        if (p.Contenedor) lin.push('Contenedor: ' + p.Contenedor);
+        lin.push('Retiro: ' + (p['Cita retiro'] || '—') + (p['Depósito retiro'] ? ' · ' + p['Depósito retiro'] : ''));
+        lin.push('Posicionamiento: ' + (p.Posicionamiento || '—') + (p.Planta ? ' · ' + p.Planta : ''));
+        lin.push('Empresa: ' + p['Empresa de transporte'] + (p['RUC transporte'] ? ' · RUC ' + p['RUC transporte'] : ''));
+        lin.push('');
       });
     });
+    return lin.join('\n').trim();
+  },
+
+  _copiarTexto: async function () {
+    if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
+    const txt = this._textoWsp();
+    try { await navigator.clipboard.writeText(txt); }
+    catch (e) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    mostrarMensaje('Texto copiado (por BK). Pégalo en WhatsApp con Ctrl+V.', 'exito');
+  },
+
+  /** Dibuja la tabla como se ve en pantalla en un PNG y la copia al portapapeles (con el texto por BK). */
+  _imagen: async function () {
+    if (this._conf && this._conf.total) { mostrarMensaje('Primero corrige los datos repetidos.', 'error'); return; }
+    const cols = this.COLS_IMG, filas = this._vis.map(f => this._filaPlana(f));
+    const k = 2, pad = 7, altoTit = 30, altoHead = 26, lh = 16, lhS = 13;
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d');
+    const f = (b, s) => (b ? 'bold ' : '') + (s ? 11 : 13) + 'px Inter, Segoe UI, Arial, sans-serif';
+    // partir texto en líneas según el ancho
+    const partir = (txt, w, b, s) => {
+      cx.font = f(b, s); const out = []; let act = '';
+      String(txt).split(' ').forEach(pal => {
+        const prueba = act ? act + ' ' + pal : pal;
+        if (cx.measureText(prueba).width > w && act) { out.push(act); act = pal; } else act = prueba;
+      });
+      if (act) out.push(act); return out;
+    };
+    const filasLin = filas.map(p => this._celdasImg(p).map((cel, i) => {
+      const r = []; cel.forEach(it => partir(it.t, cols[i].w - pad * 2, it.b, it.s).forEach(l => r.push(Object.assign({}, it, { t: l })))); return r;
+    }));
+    const altos = filasLin.map(fl => Math.max(...fl.map(cel => cel.reduce((a, it) => a + (it.s ? lhS : lh), 0))) + pad * 2);
+    const W = cols.reduce((a, c) => a + c.w, 0), H = altoTit + altoHead + altos.reduce((a, b) => a + b, 0);
+    cv.width = W * k; cv.height = H * k; cx.scale(k, k);
+    cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+    cx.textBaseline = 'top';
+    // título
+    cx.fillStyle = '#ffc000'; cx.fillRect(0, 0, W, altoTit);
+    cx.fillStyle = '#000'; cx.font = 'bold 15px Inter, Segoe UI, Arial, sans-serif'; cx.textAlign = 'center';
+    cx.fillText('PROGRAMACIÓN · ' + this._tituloCopia(), W / 2, 8);
+    cx.textAlign = 'left';
+    // encabezado
+    let x = 0, y = altoTit;
+    cx.fillStyle = '#1c3a5e'; cx.fillRect(0, y, W, altoHead);
+    cx.fillStyle = '#fff'; cx.font = 'bold 12px Inter, Segoe UI, Arial, sans-serif';
+    cols.forEach(c => { cx.fillText(c.t, x + pad, y + 7); x += c.w; });
+    y += altoHead;
+    // filas
+    filasLin.forEach((fl, r) => {
+      if (r % 2) { cx.fillStyle = '#f8fafc'; cx.fillRect(0, y, W, altos[r]); }
+      x = 0;
+      fl.forEach((cel, i) => {
+        let yy = y + pad;
+        cel.forEach(it => {
+          cx.font = f(it.b, it.s); cx.fillStyle = it.c || (it.s ? '#64748b' : '#0f172a');
+          cx.fillText(it.t, x + pad, yy); yy += it.s ? lhS : lh;
+        });
+        x += cols[i].w;
+      });
+      y += altos[r];
+      cx.strokeStyle = '#e5eaf0'; cx.beginPath(); cx.moveTo(0, y - 0.5); cx.lineTo(W, y - 0.5); cx.stroke();
+    });
     const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    this._ultimaImagen = blob;
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      mostrarMensaje('Imagen copiada (' + filas.length + ' servicios). Pégala en WhatsApp con Ctrl+V.', 'exito');
+      mostrarMensaje('Imagen copiada (' + filas.length + ' servicios). Pégala en WhatsApp con Ctrl+V. Para el texto por BK usa "Copiar texto por BK".', 'exito');
     } catch (e) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = 'PROGRAMACION SSI ' + this._dmy(new Date()).replace(/\//g, '-') + '.png'; a.click();
