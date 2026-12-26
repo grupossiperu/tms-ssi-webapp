@@ -158,7 +158,7 @@ const FormProgramacion = {
       </div>
       <div id="pgAviso"></div>
       <div class="pg-wrap"><table class="pg-t">
-        <colgroup><col style="width:6%"><col style="width:6%"><col style="width:8%"><col style="width:7%"><col style="width:9%"><col style="width:14%"><col style="width:7%"><col style="width:6%"><col style="width:7%"><col style="width:5%"><col style="width:5%"><col style="width:10%"><col style="width:5%"><col style="width:5%"></colgroup>
+        <colgroup><col style="width:5%"><col style="width:6%"><col style="width:8%"><col style="width:7%"><col style="width:8%"><col style="width:14%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:5%"><col style="width:5%"><col style="width:10%"><col style="width:8%"><col style="width:5%"></colgroup>
         <thead><tr><th>Cliente</th><th>Producto</th><th>Booking</th><th>Cita retiro</th><th>Empresa de transporte</th><th>Conductor</th><th>Brevete</th><th>DNI</th><th>Teléfono</th><th>Tracto</th><th>Carreta</th><th>Posicionamiento / planta</th><th>Estado</th><th></th></tr></thead>
         <tbody id="pgCuerpo"></tbody></table></div>
       <div class="panel-footer" style="padding-top:10px;justify-content:space-between;gap:8px;flex-wrap:wrap">
