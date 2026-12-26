@@ -126,7 +126,7 @@ const FormProgramacion = {
     self._cond = ((rd && rd.entidades) || []).filter(c => !c._baja);
 
     const hoy = self._iso(new Date());
-    const f0 = self._filtros || { desde: hoy, hasta: '', bk: '', clientes: [], estados: ['PROGRAMADO', 'REPROGRAMADO'] };
+    const f0 = Object.assign({ prog: '' }, self._filtros || { desde: hoy, hasta: '', bk: '', clientes: [], estados: ['PROGRAMADO', 'REPROGRAMADO'] });
     const html = `
       <style>
         .pg-barra{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin-bottom:8px}
@@ -148,11 +148,14 @@ const FormProgramacion = {
         .pg-btn.sec{border-color:#94a3b8;color:#334155;font-weight:500}
       </style>
       <div class="pg-barra">
+        <div class="campo"><label>Fecha de programación</label><input type="date" id="pgProg" value="${f0.prog}"></div>
         <div class="campo"><label>Retiro desde</label><input type="date" id="pgDesde" value="${f0.desde}"></div>
         <div class="campo"><label>Retiro hasta</label><input type="date" id="pgHasta" value="${f0.hasta}"></div>
         <div class="campo" style="min-width:180px"><label>Cliente</label><div id="pgCli"></div></div>
         <div class="campo" style="min-width:180px"><label>Estado</label><div id="pgEst"></div></div>
         <div class="campo" style="flex:1;min-width:160px"><label>BK / código / contenedor</label><input id="pgBk" value="${esc(f0.bk)}" autocomplete="off" style="text-transform:uppercase" placeholder="Buscar"></div>
+        <button class="boton-secundario" id="pgProgHoy" type="button" title="Programados hoy">Prog. hoy</button>
+        <button class="boton-secundario" id="pgProgMan" type="button" title="Programados para mañana">Prog. mañana</button>
         <button class="boton-secundario" id="pgHoy" type="button">Hoy</button>
         <button class="boton-secundario" id="pgTodo" type="button">Todas las fechas</button>
       </div>
@@ -184,10 +187,13 @@ const FormProgramacion = {
       self._msEst.setOpciones(estados);
       if (self._msCli.setValores && f0.clientes.length) self._msCli.setValores(f0.clientes);
       if (self._msEst.setValores) self._msEst.setValores(f0.estados.filter(e => estados.indexOf(e) >= 0));
-      ['pgDesde', 'pgHasta'].forEach(id => $(id).addEventListener('change', () => self._pintar()));
+      ['pgDesde', 'pgHasta', 'pgProg'].forEach(id => $(id).addEventListener('change', () => self._pintar()));
+      const progDia = n => { const d = new Date(); d.setDate(d.getDate() + n); $('pgProg').value = self._iso(d); $('pgDesde').value = ''; $('pgHasta').value = ''; self._pintar(); };
+      $('pgProgHoy').addEventListener('click', () => progDia(0));
+      $('pgProgMan').addEventListener('click', () => progDia(1));
       $('pgBk').addEventListener('input', () => self._pintar());
       $('pgHoy').addEventListener('click', () => { $('pgDesde').value = self._iso(new Date()); $('pgHasta').value = ''; self._pintar(); });
-      $('pgTodo').addEventListener('click', () => { $('pgDesde').value = ''; $('pgHasta').value = ''; self._pintar(); });
+      $('pgTodo').addEventListener('click', () => { $('pgDesde').value = ''; $('pgHasta').value = ''; $('pgProg').value = ''; self._pintar(); });
       $('pgRecargar').addEventListener('click', () => { self._guardarFiltros(); self.abrir(); });
       $('pgCerrar').addEventListener('click', () => { self._guardarFiltros(); cerrarPanel(); });
       $('pgCopiar').addEventListener('click', () => self._copiar());
@@ -206,7 +212,7 @@ const FormProgramacion = {
   _guardarFiltros: function () {
     const r = this._raiz; if (!r) return;
     this._filtros = {
-      desde: r.querySelector('#pgDesde').value, hasta: r.querySelector('#pgHasta').value,
+      desde: r.querySelector('#pgDesde').value, hasta: r.querySelector('#pgHasta').value, prog: r.querySelector('#pgProg').value,
       bk: r.querySelector('#pgBk').value,
       clientes: this._msCli ? this._msCli.valores() : [], estados: this._msEst ? this._msEst.valores() : []
     };
@@ -228,10 +234,12 @@ const FormProgramacion = {
     const self = this, r = self._raiz;
     const desde = r.querySelector('#pgDesde').value, hasta = r.querySelector('#pgHasta').value;
     const bk = r.querySelector('#pgBk').value.toUpperCase().trim();
+    const prog = r.querySelector('#pgProg').value;
     return self._serv.filter(function (f) {
       const d = self._iso(self._fecha(f['FECHA DE RETIRO']));
       if (desde && (!d || d < desde)) return false;
       if (hasta && (!d || d > hasta)) return false;
+      if (prog && self._iso(self._fecha(f['FECHA DE PROGRAMACION'])) !== prog) return false;
       if (!self._msCli.cumple(String(f['CLIENTE PARA FACTURACIÓN'] || '').trim())) return false;
       if (!self._msEst.cumple(String(f.ESTADO || '').trim())) return false;
       if (bk && [f.BOOKING, f['CODIGO SERVICIO'], f['N° CONTENEDOR']].join(' ').toUpperCase().indexOf(bk) < 0) return false;
