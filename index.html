@@ -17,7 +17,7 @@
 <!-- Se cargan con ?v=VERSIÓN: el navegador guarda los archivos y solo los vuelve a bajar
      cuando cambia este número. ¡SUBIR __VERSION_APP en cada publicación del frontend! -->
 <script>
-  window.__VERSION_APP = '20261224a';
+  window.__VERSION_APP = '20261226a';
   ['styles.css', 'home.css', 'home2.css'].forEach(function (h) {
     document.write('<link rel="stylesheet" href="' + h + '?v=' + window.__VERSION_APP + '">');
   });
@@ -123,6 +123,17 @@
             </svg>
           </span>
           <span class="tile-texto"><strong>Registrar servicio</strong><small>Programar un viaje nuevo</small></span>
+        </button>
+
+        <button class="tile" id="btn-programacion" onclick="FormProgramacion.abrir()">
+          <span class="tile-icono">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="17" rx="2"></rect>
+              <path d="M16 2v4M8 2v4M3 10h18"></path>
+              <path d="M8 14h3M8 17h6"></path>
+            </svg>
+          </span>
+          <span class="tile-texto"><strong>Programación</strong><small>Servicios por salir y datos para el cliente</small></span>
         </button>
 
         <button class="tile" id="btn-datos-viaje">
@@ -546,6 +557,7 @@
     'forms/accesoServicios.js',
     'forms/tipoCambio.js',
     'forms/servicio.js',
+    'forms/programacion.js',
     'forms/acarreoDocs.js',
     'forms/historialReparaciones.js',
     'forms/controlMantenimiento.js',
