@@ -444,6 +444,15 @@ const FormEstadoResultados = {
         .er-nota{ font-size:.76rem; color:#64748b; margin:-6px 0 12px; }
         .er-grid{ display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:12px; }
         @media (max-width: 1100px){ .er-grid{ grid-template-columns:1fr; } }
+        .er-graf{ margin-bottom:14px; }
+        .er-lienzo{ position:relative; height:clamp(320px, 56vh, 560px); }
+        .er-cond{ width:100%; border-collapse:collapse; font-size:.82rem; font-variant-numeric:tabular-nums; }
+        .er-cond th{ padding:6px; font-size:.7rem; color:#64748b; text-align:right; border-bottom:1.5px solid #c7ced8; }
+        .er-cond td{ padding:6px; text-align:right; border-bottom:1px solid #eef2f6; white-space:nowrap; }
+        .er-cond th:first-child, .er-cond td:first-child{ text-align:left; white-space:normal; }
+        .er-cond td.b{ width:22%; }
+        .er-cond td.b div{ height:11px; border-radius:0 4px 4px 0; min-width:1px; }
+        .er-cond tr.t td{ font-weight:800; color:#1c3a5e; border-top:1.5px solid #c7ced8; }
         .er-dash-cab{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-bottom:10px; }
         .er-dash-cab h3{ margin:0; color:#1c3a5e; font-size:1rem; }
         .er-dash-cab select{ padding:5px 9px; border-radius:7px; border:1px solid #c7ced8; font-weight:700; color:#1c3a5e; }
@@ -474,6 +483,7 @@ const FormEstadoResultados = {
         <button class="boton-secundario" type="button" id="erRecargar">Actualizar</button>
         <button class="boton-primario" type="button" id="erExportar">Exportar a Excel</button>
       </div>
+      <div class="res-card er-graf"><h3>Ingresos, costos y utilidad por mes (S/)</h3><div class="er-lienzo"><canvas id="erGrafico"></canvas></div></div>
       <div class="er-dash-cab"><h3 id="erDashTit">Dashboard</h3>
         <select id="erDashPer" aria-label="Período del dashboard"><option value="mes">Mes elegido</option><option value="12">Últimos 12 meses</option></select>
       </div>
@@ -493,10 +503,11 @@ const FormEstadoResultados = {
           <table class="er-lista" id="erFijos"></table></div>
         <div class="res-card"><h3>Impuestos: IGV separado (S/)</h3><table class="er-lista" id="erIgv"></table></div>
       </div>
+      <div class="res-card" style="margin-bottom:14px"><h3 id="erCondTit">Rentabilidad por conductor (S/)</h3>
+        <div style="overflow:auto"><table class="er-cond" id="erConductores"></table></div></div>
       <div class="er-nota" id="erNota"></div>
       <div class="er-tabla-wrap"><table class="er-tabla" id="erTabla"></table></div>
-      <div class="er-grid">
-        <div class="res-card"><h3>Ingresos, costos y utilidad por mes (S/)</h3><div class="res-canvas"><canvas id="erGrafico"></canvas></div></div>
+      <div>
         <div class="res-card">
           <h3 style="justify-content:space-between">Rentabilidad por
             <select id="erAgrupar" style="margin-left:auto;padding:4px 8px;border-radius:7px;border:1px solid #c7ced8;font-weight:700;color:#1c3a5e">
@@ -702,20 +713,25 @@ const FormEstadoResultados = {
       (f.incluyeFijos && !self._fijos ? ' ⚠ No se pudieron leer los costos fijos guardados; pulsa Actualizar.' : '') +
       (f.incluyeMant ? '' : ' El mantenimiento no se incluye porque hay filtro de cliente, conductor o destino.');
 
-    // Gráfico
+    self._pintarConductores(cont, f, doce ? meses : [hasta], doce ? '12 meses a ' + nombre(hasta) : nombre(hasta));
+
+    // Gráfico (solo los meses con movimiento, para que se vea grande)
     if (window.Chart) {
+      const conDatos = meses.filter(m => porMes[m] && (porMes[m].ingresos || porMes[m].costosTodos));
       if (self._grafico) { try { self._grafico.destroy(); } catch (e) { /* no-op */ } }
-      const v = function (k) { return meses.map(m => porMes[m] ? Math.round(porMes[m][k]) : 0); };
+      const v = function (k) { return conDatos.map(m => Math.round(porMes[m][k])); };
       self._grafico = new Chart(cont.querySelector('#erGrafico'), {
         data: {
-          labels: meses.map(nombre),
+          labels: conDatos.map(nombre),
           datasets: [
             { type: 'bar', label: 'Ingresos', data: v('ingresos'), backgroundColor: '#1f9d55' },
             { type: 'bar', label: 'Costos', data: v('costosTodos'), backgroundColor: '#d33a3a' },
-            { type: 'line', label: 'Utilidad', data: v('utilFinal'), borderColor: '#1c3a5e', backgroundColor: '#1c3a5e', tension: .25 }
+            { type: 'line', label: 'Utilidad', data: v('utilFinal'), borderColor: '#1c3a5e', backgroundColor: '#1c3a5e', tension: .25, borderWidth: 3, pointRadius: 5 }
           ]
         },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { ticks: { callback: x => 'S/ ' + Number(x).toLocaleString('es-PE') } } } }
+        options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'top', labels: { font: { size: 14 } } }, tooltip: { titleFont: { size: 14 }, bodyFont: { size: 14 }, callbacks: { label: x => ' ' + x.dataset.label + ': S/ ' + self._fmt(x.parsed.y) } } },
+          scales: { x: { ticks: { font: { size: 14 } } }, y: { ticks: { font: { size: 13 }, callback: x => 'S/ ' + Number(x).toLocaleString('es-PE') } } } }
       });
     }
 
@@ -725,6 +741,28 @@ const FormEstadoResultados = {
     sel.innerHTML = '<option value="12">12 meses</option>' + meses.slice().reverse().map(m => '<option value="' + m + '">' + nombre(m) + '</option>').join('');
     if (actual && (actual === '12' || meses.indexOf(actual) !== -1)) sel.value = actual;
     self._pintarGrupos(cont);
+  },
+
+  /** Una fila por conductor en el período del dashboard, de mayor a menor utilidad. */
+  _pintarConductores: function (cont, f, meses, periodo) {
+    const self = this;
+    const g = self._acumular(f, x => meses.indexOf(self._mes(x.fecha)) === -1 ? null : (String(x.conductor || '').trim().toUpperCase() || 'SIN CONDUCTOR'), false);
+    const filas = Object.keys(g).map(k => Object.assign({ nombre: k }, g[k])).sort((a, b) => b.utilidad - a.utilidad);
+    cont.querySelector('#erCondTit').textContent = 'Rentabilidad por conductor (S/) · ' + periodo;
+    const tabla = cont.querySelector('#erConductores');
+    if (!filas.length) { tabla.innerHTML = '<tbody><tr><td>Sin viajes en este período.</td></tr></tbody>'; return; }
+    const mayor = Math.max.apply(null, filas.map(o => Math.abs(o.utilidad)).concat([1]));
+    const t = self._vacio();
+    filas.forEach(o => Object.keys(t).forEach(k => { t[k] += o[k] || 0; }));
+    self._cerrar(t);
+    const color = v => v < 0 ? '#b91c1c' : '#166534';
+    const celdas = o => '<td>' + o.viajes + '</td><td>' + self._fmt(o.ingresos) + '</td><td>' + self._fmt(o.recargas + o.petroleoInicial) + '</td><td>' + self._fmt(o.peaje + o.peajeSdcf + o.peajeAdic) +
+      '</td><td>' + self._fmt(o.bonos) + '</td><td>' + self._fmt(o.gasto - o.bonos - o.peajeSdcf - o.peajeAdic) + '</td><td>' + self._fmt(o.variables) + '</td>';
+    const cierre = o => '<td style="font-weight:800;color:' + color(o.utilidad) + '">' + self._fmt(o.utilidad) + '</td><td>' + (o.ingresos ? o.margen.toFixed(1) + '%' : '-') + '</td><td>' + (o.viajes ? self._fmt(o.utilViaje) : '-') + '</td>';
+    tabla.innerHTML = '<thead><tr><th>Conductor</th><th>Viajes</th><th>Ingresos</th><th>Petróleo</th><th>Peajes</th><th>Bonos</th><th>Viáticos y otros</th><th>Costos variables</th><th></th><th>Utilidad</th><th>Margen</th><th>Utilidad por viaje</th></tr></thead><tbody>' +
+      filas.map(o => '<tr><td><b>' + esc(o.nombre) + '</b>' + (o.nSinReal ? ' <small style="color:#b45309" title="Tiene viajes sin nota de venta: su utilidad sale más alta de lo real">⚠ ' + o.nSinReal + ' sin combustible real</small>' : '') + '</td>' + celdas(o) +
+        '<td class="b"><div style="width:' + (Math.abs(o.utilidad) / mayor * 100).toFixed(1) + '%;background:' + (o.utilidad < 0 ? '#d33a3a' : '#1f9d55') + '"></div></td>' + cierre(o) + '</tr>').join('') +
+      '<tr class="t"><td>TOTAL (' + filas.length + ' conductores)</td>' + celdas(t) + '<td></td>' + cierre(t) + '</tr></tbody>';
   },
 
   _pintarGrupos: function (cont) {
