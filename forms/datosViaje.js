@@ -26,6 +26,7 @@ const FormDatosViaje = {
 
   _mostrarLista: function () {
     this._filtros = null; // ventana nueva: filtros limpios
+    this._paginaLista = {}; // y primera página (al volver de un Seguimiento se conserva)
     abrirPanel('Datos del Viaje', this._htmlLista(), (raiz) => this._wireLista(raiz), { ancho: true });
   },
 
@@ -179,6 +180,7 @@ const FormDatosViaje = {
       if (soloFiltrar === true && self._filasCache) filas = self._filasCache.slice();
       else {
         const filtros = { fechaDesde: $q('filtroViajeDesde').value.trim(), fechaHasta: $q('filtroViajeHasta').value.trim() };
+        avisoCargandoTabla(raiz.querySelector('#tablaDatosViaje tbody'));
         filas = await llamarBackend('listarConSeguimiento', filtros) || [];
         self._filasCache = filas.slice();
       }
@@ -213,8 +215,7 @@ const FormDatosViaje = {
       });
 
       const tbody = raiz.querySelector('#tablaDatosViaje tbody');
-      tbody.innerHTML = '';
-      filas.forEach(function (f) {
+      paginarFilas(tbody, filas, function (f) {
         const completo = !!f._seguimientoCompleto;
         const tr = document.createElement('tr');
         tr.dataset.fila = f._fila;
@@ -253,7 +254,7 @@ const FormDatosViaje = {
         });
 
         tbody.appendChild(tr);
-      });
+      }, { estado: self._paginaLista || (self._paginaLista = {}) });
       if (!filas.length) tbody.innerHTML = '<tr><td colspan="17" style="text-align:center;color:#64748b;padding:14px">No hay servicios con estos filtros.</td></tr>';
       if (typeof _refrescarSnapshotFormulario === 'function') _refrescarSnapshotFormulario();
     }

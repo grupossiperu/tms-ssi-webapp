@@ -87,6 +87,79 @@ const FormServicio = {
     _refrescarSnapshotFormulario();
   },
 
+  /** Ruta + tarifa escritas en el formulario (para saber si cambiaron desde que se abrió). */
+  _firmaTarifa: function (raiz) {
+    const v = function (id) { const e = raiz.querySelector('#' + id); return String((e && e.value) || '').trim().toUpperCase(); };
+    const tarifa = v('txtTarifa1Servicio');
+    return [v('cboClienteFacturacion'), v('cboCiudadRetiroServicio'), v('cboDestino1Servicio'), v('cboCiudadDevolucionServicio'), v('cboReeferDry'),
+      this._numero(tarifa).toFixed(2), tarifa.indexOf('$') !== -1 ? 'D' : 'S'].join('|');
+  },
+
+  /**
+   * 28/12/2026: antes de grabar compara la tarifa con el tarifario. Avisa si es 0 o distinta
+   * (casos: 241226IFS178 grabado en 0 por ruta sin tarifa; 211226NEW686 a ICA 3 con la de ICA 2).
+   * Solo revisa servicios nuevos o si cambió la ruta o la tarifa. Si no se puede consultar, no bloquea.
+   * Devuelve null = volver al formulario, o { soloEsteViaje: true/false } = grabar.
+   */
+  _revisarTarifa: async function (raiz) {
+    const self = this;
+    const campo = raiz.querySelector('#txtTarifa1Servicio');
+    const v = function (id) { return String(raiz.querySelector('#' + id).value || '').trim(); };
+    if (self._modoEdicion && self._firmaAbierta && self._firmaTarifa(raiz) === self._firmaAbierta) return { soloEsteViaje: false };
+    if (!v('cboClienteFacturacion') || !v('cboCiudadRetiroServicio') || !v('cboDestino1Servicio') || !v('cboCiudadDevolucionServicio')) return { soloEsteViaje: false };
+    let r = null;
+    try {
+      r = await llamarBackend('buscarTarifa', { cliente: v('cboClienteFacturacion'), ciudadRetiro: v('cboCiudadRetiroServicio'), destino1: v('cboDestino1Servicio'),
+        destino2: '', ciudadDevolucion: v('cboCiudadDevolucionServicio'), reeferDry: v('cboReeferDry') });
+    } catch (e) { r = null; }
+    if (!document.body.contains(raiz)) return null;
+    const monto = self._numero(campo.value);
+    const moneda = campo.value.indexOf('$') !== -1 ? 'D' : 'S';
+    const enTabla = !!(r && r.encontrado && Number(r.tarifa) > 0);
+    const igual = enTabla && Math.abs(Number(r.tarifa) - monto) < 0.005 && (r.moneda === 'D' ? 'D' : 'S') === moneda;
+    if (igual || (monto > 0 && !enTabla)) return { soloEsteViaje: false };
+
+    const f = function (n, m) { return (m === 'D' ? '$ ' : 'S/ ') + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    const ruta = [v('cboCiudadRetiroServicio'), v('cboDestino1Servicio'), v('cboCiudadDevolucionServicio')].map(esc).join(' → ');
+    const escritaAMano = !campo.dataset.autocompletada;
+    const texto = monto > 0
+      ? 'La tarifa escrita es <b>' + f(monto, moneda) + '</b>, pero en el tarifario es <b>' + f(r.tarifa, r.moneda) + '</b>.'
+      : (enTabla ? 'La tarifa está en <b>0</b>, pero en el tarifario es <b>' + f(r.tarifa, r.moneda) + '</b>.'
+        : 'La tarifa está en <b>0</b> y esta ruta no tiene tarifa registrada. Si se graba así, saldrá en 0 al facturar.');
+    return new Promise(function (ok) {
+      const velo = document.createElement('div');
+      velo.id = 'avisoTarifa';
+      velo.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:10055;display:flex;align-items:center;justify-content:center;padding:16px';
+      velo.innerHTML = '<div role="dialog" aria-modal="true" style="background:#fff;border-radius:14px;max-width:560px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);overflow:hidden">' +
+        '<div style="background:#f59e0b;color:#1f2937;padding:12px 18px;font-weight:800">⚠ Revisa la tarifa antes de grabar</div>' +
+        '<div style="padding:16px 18px;font-size:.92rem;color:#334155"><div style="color:#64748b;font-size:.82rem;margin-bottom:8px">' + esc(v('cboClienteFacturacion')) + ' · ' + ruta + '</div>' + texto +
+        '<div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">' +
+        (enTabla ? '<button type="button" class="boton-primario" data-r="tabla">Usar la del tarifario: ' + f(r.tarifa, r.moneda) + '</button>' : '') +
+        '<button type="button" class="' + (enTabla ? 'boton-secundario' : 'boton-primario') + '" data-r="volver">Volver y corregir</button>' +
+        '<button type="button" class="boton-secundario" data-r="viaje">' + (monto > 0 ? 'Grabar ' + f(monto, moneda) + ' solo para este viaje' : 'Grabar en 0 (no se cobra)') + '</button>' +
+        (monto > 0 && enTabla && escritaAMano && !self._corregirTarifa ? '<button type="button" class="boton-secundario" data-r="tarifario">Grabar y cambiar el tarifario a ' + f(monto, moneda) + '</button>' : '') +
+        '</div></div></div>';
+      document.body.appendChild(velo);
+      const fin = function (x) { velo.remove(); document.removeEventListener('keydown', tecla, true); ok(x); };
+      const volver = function () { fin(null); campo.scrollIntoView({ block: 'center' }); campo.focus(); };
+      const tecla = function (ev) { if (ev.key === 'Escape') { ev.stopPropagation(); volver(); } };
+      document.addEventListener('keydown', tecla, true);
+      velo.querySelectorAll('[data-r]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const a = b.dataset.r;
+          if (a === 'volver') { volver(); return; }
+          if (a === 'tabla') {
+            campo.value = (r.moneda === 'D' ? '$ ' : 'S/ ') + Number(r.tarifa).toFixed(2);
+            campo.dataset.autocompletada = '1';
+            if (typeof self._actualizarTotalVenta === 'function') self._actualizarTotalVenta();
+          }
+          fin({ soloEsteViaje: a !== 'tarifario' });
+        });
+      });
+      velo.querySelector('[data-r]').focus();
+    });
+  },
+
   abrir: async function (filaEdicion, opts) {
     // opts.volver: función a llamar después de grabar (p. ej. volver a Programación)
     this._volver = (opts && typeof opts.volver === 'function') ? opts.volver : null;
@@ -96,6 +169,7 @@ const FormServicio = {
     if (opts && typeof opts.antesDeAbrir === 'function' && opts.antesDeAbrir() === false) return;
     this._datos = datos;
     this._modoEdicion = !!filaEdicion;
+    this._firmaAbierta = '';
     this._filaEdicion = filaEdicion || null;
     this._tipoAbastecimiento = '';
 
@@ -481,7 +555,10 @@ const FormServicio = {
     if (filaEdicion) {
       // Carga los datos de la fila para edición/completado.
       const registro = await llamarBackend('cargarDatosServicioParaConsolidado', { fila: filaEdicion });
-      if (registro) this._precargar(document.getElementById('cuerpo-panel'), registro);
+      if (registro) {
+        this._precargar(document.getElementById('cuerpo-panel'), registro);
+        this._firmaAbierta = this._firmaTarifa(document.getElementById('cuerpo-panel'));
+      }
       if (registro && this._proponerGalones) this._proponerGalones();
     } else {
       document.getElementById('txtFechaServicioRegistro').value = this._fechaHoyISO();
@@ -1616,6 +1693,13 @@ const FormServicio = {
 
       if (validarCronologia(true)) return;
 
+      const btnGrabar = this;
+      if (btnGrabar.disabled) return;
+      btnGrabar.disabled = true;
+      let tarifaOk = null;
+      try { tarifaOk = await self._revisarTarifa(raiz); } finally { btnGrabar.disabled = false; }
+      if (!tarifaOk) return;
+
       const payload = {
         fechaServicioRegistro: self._fechaISOaDDMM(v('txtFechaServicioRegistro')),
         clienteFacturacion: v('cboClienteFacturacion'),
@@ -1676,7 +1760,7 @@ const FormServicio = {
         // Si el usuario dejó la tarifa autocompletada por el buscador, no es
         // nueva. Si la tipeó/modificó a mano, se guarda como tarifa vigente
         // nueva en el módulo de Tarifas.
-        tarifaEsNueva: !self._corregirTarifa && !raiz.querySelector('#txtTarifa1Servicio').dataset.autocompletada,
+        tarifaEsNueva: !tarifaOk.soloEsteViaje && !self._corregirTarifa && !raiz.querySelector('#txtTarifa1Servicio').dataset.autocompletada,
         modoEdicion: self._modoEdicion,
         filaEdicion: self._filaEdicion
       };

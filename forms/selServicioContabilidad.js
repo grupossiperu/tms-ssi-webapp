@@ -261,11 +261,11 @@ const FormSelServicioContabilidad = {
       if (self._ordenCol !== i) { self._ordenCol = i; self._ordenDir = 1; }
       else if (self._ordenDir === 1) self._ordenDir = -1;
       else { self._ordenCol = null; self._ordenDir = 1; }
-      cargar(true);
+      cargar(true, true);
     });
 
     // soloFiltrar === true: vuelve a filtrar lo ya traído, sin ir al backend.
-    async function cargar(soloFiltrar) {
+    async function cargar(soloFiltrar, nuevoOrden) {
       const filtros = {
         fechaDesde: raiz.querySelector('#filtroDesde').value.trim(),
         fechaHasta: raiz.querySelector('#filtroHasta').value.trim()
@@ -274,6 +274,7 @@ const FormSelServicioContabilidad = {
       if (soloFiltrar === true && self._filasCache) {
         filas = self._filasCache.slice();
       } else {
+        avisoCargandoTabla(raiz.querySelector('#tablaServicios tbody'));
         const resp = await Promise.all([llamarBackend('listarServiciosPendientes', filtros), FormAcarreoDocs.cargar(true)]);
         filas = resp[0];
         self._filasCache = filas.slice();
@@ -356,8 +357,7 @@ const FormSelServicioContabilidad = {
       });
 
       const tbody = raiz.querySelector('#tablaServicios tbody');
-      tbody.innerHTML = '';
-      filas.forEach(function (f) {
+      paginarFilas(tbody, filas, function (f) {
         const completo = esServicioCompleto(f);
         const tr = document.createElement('tr');
         tr.dataset.fila = f._fila;
@@ -417,14 +417,16 @@ const FormSelServicioContabilidad = {
           if (self._pintarBarra) self._pintarBarra();
         });
         tbody.appendChild(tr);
-      });
+      }, { mostrar: nuevoOrden ? null : self._filaSeleccionada, reiniciar: nuevoOrden });
 
       // Si el booking escrito ubica un solo servicio, queda seleccionado.
       if (booking && filas.length === 1) tbody.querySelector('tr').click();
       else {
         // Mantener seleccionado el mismo servicio tras recargar (p. ej. después de cambiar el estado).
         const trSel = self._filaSeleccionada !== null && tbody.querySelector('tr[data-fila="' + self._filaSeleccionada + '"]');
+        const enOtraPagina = !trSel && self._filaSeleccionada !== null && filas.find(f => Number(f._fila) === Number(self._filaSeleccionada));
         if (trSel) trSel.click();
+        else if (enOtraPagina) { self._servicioSeleccionado = enOtraPagina; if (self._pintarBarra) self._pintarBarra(); }
         else { self._filaSeleccionada = null; self._servicioSeleccionado = null; if (self._pintarBarra) self._pintarBarra(); }
       }
       if (filas.length === 0) {

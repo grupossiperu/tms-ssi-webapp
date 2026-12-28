@@ -240,6 +240,78 @@ function actualizarPanel(titulo, htmlContenido, alInicializar) {
   _refrescarSnapshotFormulario();
 }
 
+/* ============================ Listas largas por páginas ============================ */
+
+/**
+ * 28/12/2026: con más de 500 viajes en pantalla el navegador se congelaba más de
+ * un minuto. Se dibujan de 50 en 50; los filtros y el orden se aplican antes, a TODAS las filas.
+ *   tbody      cuerpo de la tabla (vacío o con la página anterior)
+ *   filas      todas las filas ya filtradas y ordenadas (cada una con _fila)
+ *   pintarFila función que crea el <tr> de una fila y lo agrega al tbody
+ *   opts       { estado: objeto donde recordar la página, mostrar: _fila que debe quedar a la vista,
+ *                reiniciar: true para volver a la página 1 }
+ * Si cambia el conjunto de filas (otro filtro) vuelve a la página 1; si solo se recarga, se queda donde estaba.
+ */
+const FILAS_POR_PAGINA = 50;
+function paginarFilas(tbody, filas, pintarFila, opts) {
+  opts = opts || {};
+  const tabla = tbody.closest('table');
+  const caja = tabla.parentElement;
+  const st = opts.estado || tabla._pag || (tabla._pag = {});
+  const clave = filas.map(function (f) { return f._fila; }).sort().join(',');
+  if (opts.reiniciar || st.clave !== clave) st.pagina = 0;
+  st.clave = clave;
+  const paginas = Math.max(1, Math.ceil(filas.length / FILAS_POR_PAGINA));
+  if (opts.mostrar !== null && opts.mostrar !== undefined) {
+    const i = filas.findIndex(function (f) { return Number(f._fila) === Number(opts.mostrar); });
+    if (i >= 0) st.pagina = Math.floor(i / FILAS_POR_PAGINA);
+  }
+  st.pagina = Math.min(st.pagina || 0, paginas - 1);
+
+  let barra = caja.nextElementSibling;
+  if (!barra || !barra.classList.contains('paginas-lista')) {
+    barra = document.createElement('div');
+    barra.className = 'paginas-lista';
+    barra.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;padding:7px 0 2px;font-size:.8rem;color:#475569';
+    caja.insertAdjacentElement('afterend', barra);
+  }
+  const pintar = function () {
+    const ini = st.pagina * FILAS_POR_PAGINA;
+    tbody.innerHTML = '';
+    filas.slice(ini, ini + FILAS_POR_PAGINA).forEach(pintarFila);
+    barra.innerHTML = '';
+    barra.style.display = paginas > 1 ? 'flex' : 'none';
+    if (paginas === 1) return;
+    const boton = function (texto, destino, titulo) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'boton-secundario'; b.textContent = texto; b.title = titulo;
+      b.style.cssText = 'padding:4px 11px;font-size:.78rem';
+      b.disabled = destino < 0 || destino >= paginas || destino === st.pagina;
+      if (b.disabled) { b.style.opacity = '.45'; b.style.cursor = 'default'; }
+      b.addEventListener('click', function () {
+        st.pagina = destino; pintar(); caja.scrollTop = 0;
+        _refrescarSnapshotFormulario(); // cambiar de página no es "datos sin guardar"
+      });
+      barra.appendChild(b);
+    };
+    boton('« Primera', 0, 'Ir a la primera página');
+    boton('‹ Anterior', st.pagina - 1, 'Página anterior');
+    const txt = document.createElement('span');
+    txt.innerHTML = 'Viajes <b>' + (ini + 1) + '–' + Math.min(ini + FILAS_POR_PAGINA, filas.length) + '</b> de <b>' + filas.length + '</b> · página ' + (st.pagina + 1) + ' de ' + paginas;
+    barra.appendChild(txt);
+    boton('Siguiente ›', st.pagina + 1, 'Página siguiente');
+    boton('Última »', paginas - 1, 'Ir a la última página');
+  };
+  pintar();
+}
+
+/** Aviso dentro de la tabla mientras responde el servidor (solo si aún no hay filas). */
+function avisoCargandoTabla(tbody) {
+  if (tbody && !tbody.children.length) {
+    tbody.innerHTML = '<tr><td colspan="30" style="text-align:center;color:#64748b;padding:18px">⏳ Cargando viajes…</td></tr>';
+  }
+}
+
 /* ============================ Mensajes / avisos ============================ */
 
 function mostrarMensaje(texto, tipo) {

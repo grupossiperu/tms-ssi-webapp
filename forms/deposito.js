@@ -266,6 +266,7 @@ const FormDeposito = {
       // respuesta lenta pisaba a la otra: la lista aparecía y se borraba).
       const filtros = {};
       const turno = ++cargaTurno;
+      avisoCargandoTabla(raiz.querySelector('#depTabla tbody'));
       const res = await Promise.all([
         llamarBackend('listarServiciosPendientes', filtros),
         llamarBackend('resumenDepositos', {}),
@@ -351,10 +352,7 @@ const FormDeposito = {
 
       const tbody = raiz.querySelector('#depTabla tbody');
       tbody.innerHTML = '';
-      if (!filas.length) {
-        tbody.innerHTML = '<tr><td colspan="13" style="text-align:center; color:#64748b; padding:14px;">No hay servicios con estos filtros.</td></tr>';
-      }
-      filas.forEach(function (f) {
+      paginarFilas(tbody, filas, function (f) {
         const esProveedor = mayus(f['TIPO DE ABASTECIMIENTO']) === 'PROVEEDOR';
         const base = montoBase(f);
         const r = resumenDe(f._fila);
@@ -422,6 +420,9 @@ const FormDeposito = {
         tr.addEventListener('click', function () { FormServicio.abrir(f._fila); });
         tbody.appendChild(tr);
       });
+      if (!filas.length) {
+        tbody.innerHTML = '<tr><td colspan="13" style="text-align:center; color:#64748b; padding:14px;">No hay servicios con estos filtros.</td></tr>';
+      }
       refrescarSnapshot();
     };
 
