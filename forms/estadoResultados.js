@@ -29,10 +29,11 @@
  *   peajes, otros...). Pagan gastos que ya están en su concepto del consolidado,
  *   así que no se suman otra vez; si el concepto está en cero, sí se agregan.
  * Los costos fijos se guardan en el servidor (hoja COSTOS_FIJOS, backend v149).
- * Combustible repetido: desde octubre 2026 el consolidado trae el petróleo
- * inicial (estimado) y además la nota de venta real como recarga. Si la
- * recarga es >= 60% del inicial se toma como el mismo abastecimiento y se
- * cuenta solo la recarga (casilla para verlo sin esta corrección).
+ * Combustible: solo cuenta el REAL, el de las notas de venta que se registran en el
+ *   consolidado ("Recargas en ruta"). El "petróleo inicial" es el estimado de
+ *   Registrar servicio y no se suma. Si un viaje no tiene nota de venta se avisa.
+ *   Excepción: los viajes históricos anteriores a REAL_DESDE cargados del Excel sin
+ *   nota de venta usan los galones que trae su consolidado (es su único dato).
  * Backend: resultadosEstado({token}) y consolidadoExportar (separa S.D.C.F., peaje adicional y balanza),
  *          listarDepositosAdicionales, costosFijosListar y costosFijosGuardar.
  * -------------------------------------------------------------------------
@@ -51,8 +52,8 @@ const FormEstadoResultados = {
     { k: 'sobrecostos', t: 'Sobrecostos (sin IGV)' },
     { k: 'ingresos', t: 'Total ingresos', total: true },
     { k: 'tit', t: 'COSTOS VARIABLES · COSTO (BASE IMPONIBLE, SIN IGV)' },
-    { k: 'petroleoInicial', t: 'Petróleo inicial (tracto + genset)' },
-    { k: 'recargas', t: 'Recargas en ruta' },
+    { k: 'recargas', t: 'Combustible real (notas de venta)' },
+    { k: 'petroleoInicial', t: 'Combustible histórico jun–set (Excel, sin nota de venta)', siHay: true },
     { k: 'peaje', t: 'Peaje' },
     { k: 'costo', t: 'Total costo', total: true },
     { k: 'tit', t: 'COSTOS VARIABLES · GASTO (MONTO COMPLETO)' },
@@ -76,6 +77,7 @@ const FormEstadoResultados = {
     { k: 'tit', t: 'INDICADORES' },
     { k: 'viajes', t: 'Viajes (culminados + falsos fletes)', cant: true },
     { k: 'sinCons', t: 'Viajes sin consolidado (costos pendientes)', cant: true },
+    { k: 'nSinReal', t: 'Viajes sin combustible real (no se contó)', cant: true, siHay: true },
     { k: 'utilViaje', t: 'Utilidad bruta por viaje' },
     { k: 'tit', t: 'FACTURACIÓN (SIN IGV)' },
     { k: 'facturado', t: 'Facturado de viajes' },
@@ -123,8 +125,7 @@ const FormEstadoResultados = {
     COMBUSTIBLE: ['otros', 'recargas', 'petroleoInicial'], POLICIA: ['otros'], MECANICO: ['otros', 'llanta'], COMPRA: ['otros'], OTROS: ['otros'] },
   AD_DONDE: { LLANTAS: 'en Llantas', VIATICO: 'en Viáticos', LAVADO: 'en Lavado u Otros', PEAJES: 'en Peaje', COMBUSTIBLE: 'en Petróleo' },
   CLAVE_FIJOS: 'tms_costos_fijos_v1',
-  UMBRAL_REPETIDO: 0.6,
-  _unaVez: true,
+  REAL_DESDE: '2026-10-01',
   COSTO: ['petroleoInicial', 'recargas', 'peaje'],
   GASTO: ['peajeSdcf', 'peajeAdic', 'viatico', 'cochera', 'llanta', 'lavado', 'otros', 'bonos'],
   MESES: ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'],
@@ -338,7 +339,7 @@ const FormEstadoResultados = {
   _vacio: function () {
     const o = {};
     this.LINEAS.forEach(function (l) { if (l.k !== 'tit') o[l.k] = 0; });
-    o.combRepetido = 0; o.nRepetido = 0;
+    o.estimadoSinReal = 0; o.nHist = 0;
     return o;
   },
   _cerrar: function (o) {
@@ -388,10 +389,10 @@ const FormEstadoResultados = {
       o.peaje += s.costos.peajeFactura / self.IGV;
       const ini = (Number(s.costos.petroleoInicial) || 0) / self.IGV, rec = (Number(s.costos.recargas) || 0) / self.IGV;
       o.recargas += rec;
-      if (ini > 0 && rec >= ini * self.UMBRAL_REPETIDO) {
-        o.combRepetido += ini; o.nRepetido += 1;
-        if (!self._unaVez) o.petroleoInicial += ini;
-      } else o.petroleoInicial += ini;
+      if (!(rec > 0) && ini > 0) {
+        if (s.fecha < self.REAL_DESDE) { o.petroleoInicial += ini; o.nHist += 1; }
+        else { o.nSinReal += 1; o.estimadoSinReal += ini * self.IGV; }
+      }
     });
     d.sobrecostos.forEach(function (x) {
       if (!f.sobrecosto(x)) return;
@@ -475,7 +476,6 @@ const FormEstadoResultados = {
       </div>
       <div class="er-dash-cab"><h3 id="erDashTit">Dashboard</h3>
         <select id="erDashPer" aria-label="Período del dashboard"><option value="mes">Mes elegido</option><option value="12">Últimos 12 meses</option></select>
-        <label title="Si el abastecimiento real está cargado como recarga, no se suma también el petróleo inicial estimado"><input type="checkbox" id="erUnaVez"${self._unaVez ? ' checked' : ''}> No contar dos veces el combustible</label>
       </div>
       <div class="res-kpis" id="erKpis"></div>
       <div class="er-grid" style="margin-bottom:14px">
@@ -527,7 +527,6 @@ const FormEstadoResultados = {
 
     cont.querySelector('#erHasta').addEventListener('change', repintar);
     cont.querySelector('#erDashPer').addEventListener('change', repintar);
-    cont.querySelector('#erUnaVez').addEventListener('change', function () { self._unaVez = this.checked; repintar(); });
     cont.querySelector('#erAgrupar').addEventListener('change', function () { self._pintarGrupos(cont); });
     cont.querySelector('#erPeriodoGrupo').addEventListener('change', function () { self._pintarGrupos(cont); });
     cont.querySelector('#erLimpiar').addEventListener('click', function () {
@@ -674,6 +673,7 @@ const FormEstadoResultados = {
       '<tr class="g"><td colspan="6">COSTO: solo la base imponible</td></tr>' + vars.filter(g => g.costo).map(filaV).join('') + filaT('Total costo', mA.costo, igvVar) +
       '<tr class="g"><td colspan="6">GASTO: monto completo</td></tr>' + vars.filter(g => !g.costo).map(filaV).join('') + filaT('Total gasto', mA.gasto, 0) +
       filaT('TOTAL COSTOS VARIABLES', mA.variables, igvVar) +
+      apagada('⚠ Estimado no contado: ' + mA.nSinReal + ' viaje(s) sin nota de venta', mA.estimadoSinReal, 'falta registrar el real') +
       (adics.length ? '<tr class="g"><td colspan="6">DEPÓSITOS ADICIONALES POR MOTIVO: ya sumados arriba, en su concepto</td></tr>' +
         adics.map(l => apagada(l.t, mA[l.k], self.AD_DONDE[l.k.slice(3)] || 'en Otros')).join('') + apagada('<b>Total depósitos adicionales</b>', mA.adicionales, '') : '') +
       (mA.balanza ? '<tr class="g"><td colspan="6">SE REFACTURA AL CLIENTE: no es costo</td></tr>' + apagada('Balanza', mA.balanza, 'se factura aparte') : '') + '</tbody>';
@@ -689,10 +689,14 @@ const FormEstadoResultados = {
       fila('− IGV del petróleo', mA.igvPetroleo) + fila('− IGV del peaje', mA.igvPeaje) + fila('− IGV de costos fijos con factura', mA.igvFijos) +
       fila('= Diferencia de IGV del período', mA.igvNeto, 't') +
       '<tr class="apagado"><td colspan="2">Referencial, por fecha del servicio. No incluye el IGV del mantenimiento ni otras compras; el monto a declarar lo define tu contador.</td></tr></tbody>';
+    const enPer = x => doce ? meses.indexOf(self._mes(x.fecha)) !== -1 : self._mes(x.fecha) === hasta;
+    const sinReal = self._datos.servicios.filter(x => x.costos && enPer(x) && f.servicio(x) && x.fecha >= self.REAL_DESDE && !(Number(x.costos.recargas) > 0) && Number(x.costos.petroleoInicial) > 0).map(x => x.costos.codigo);
     const faltaban = (self._adFaltaban || []).filter(x => doce ? meses.indexOf(self._mes(x.fecha)) !== -1 : self._mes(x.fecha) === hasta);
     cont.querySelector('#erNota').textContent = 'Ingresos por fecha del servicio (culminados y falsos fletes); dólares convertidos con el tipo de cambio de cada fecha. ' +
       'Todo sin IGV: petróleo y peaje entran por su base imponible y los demás gastos por su monto completo. El mantenimiento entra como está registrado en taller. Los costos salen del consolidado: ' + (mA.sinCons ? mA.sinCons + ' viaje(s) de este período aún no tienen consolidado y suman ingreso sin costo.' : 'todos los viajes de este período ya lo tienen.') +
-      (mA.nRepetido ? (self._unaVez ? ' En ' + mA.nRepetido + ' viaje(s) el combustible estaba dos veces (inicial y recarga): se contó una sola vez y se quitaron S/ ' : ' ⚠ En ' + mA.nRepetido + ' viaje(s) el combustible está sumado dos veces: sobran S/ ') + self._fmt(mA.combRepetido) + '.' : '') +
+      ' El combustible es solo el real de las notas de venta del consolidado; el estimado de Registrar servicio no se suma.' +
+      (mA.nSinReal ? ' ⚠ ' + mA.nSinReal + ' viaje(s) no tienen combustible real registrado (' + sinReal.join(', ') + '): su costo está en cero hasta que se ponga la nota de venta.' : '') +
+      (mA.nHist ? ' ' + mA.nHist + ' viaje(s) históricos de junio a setiembre no tienen nota de venta y usan los galones cargados del Excel.' : '') +
       (self._sinSeparar ? ' ⚠ En ' + self._sinSeparar + ' viaje(s) no se pudo separar el S.D.C.F. ni la balanza.' : '') +
       (faltaban.length ? ' En ' + faltaban.map(x => x.codigo).join(', ') + ' el depósito adicional no estaba registrado como gasto en el consolidado: se agregaron S/ ' + self._fmt(faltaban.reduce((a, x) => a + x.monto, 0)) + '.' : '') +
       (f.incluyeFijos && !self._fijos ? ' ⚠ No se pudieron leer los costos fijos guardados; pulsa Actualizar.' : '') +
