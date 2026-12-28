@@ -21,7 +21,7 @@
  *   Utilidad    = vendido + sobrecostos - total costo. Todo sin IGV.
  * Combustible repetido: desde octubre 2026 el consolidado trae el petróleo
  * inicial (estimado) y además la nota de venta real como recarga. Si la
- * recarga es >= 85% del inicial se toma como el mismo abastecimiento y se
+ * recarga es >= 60% del inicial se toma como el mismo abastecimiento y se
  * cuenta solo la recarga (casilla para verlo sin esta corrección).
  * Backend: resultadosEstado({token}).
  * -------------------------------------------------------------------------
@@ -80,7 +80,7 @@ const FormEstadoResultados = {
     { t: 'Otros gastos', v: o => o.otros },
     { t: 'Depósitos adicionales', v: o => o.adicionales }
   ],
-  UMBRAL_REPETIDO: 0.85,
+  UMBRAL_REPETIDO: 0.6,
   _unaVez: true,
   COSTOS: ['viatico', 'peaje', 'cochera', 'llanta', 'lavadoBalanza', 'otros', 'bonos', 'adicionales', 'petroleoInicial', 'recargas', 'mantenimiento'],
   MESES: ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'],
