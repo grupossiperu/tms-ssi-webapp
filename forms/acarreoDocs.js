@@ -21,12 +21,12 @@ const FormAcarreoDocs = {
     return this.CLIENTES_UN_PDF.some(x => c === x || c.indexOf(x + ' ') === 0);
   },
   /** Botones "Abrir" y "Descargar" del PDF único (los atiende un solo listener, abajo). */
-  _botonesUnPdf: function (codigo) {
-    const b = (modo, t, cl) => '<button type="button" class="' + cl + ' boton-chico" data-acpdf="' + modo + '" data-cod="' + esc(codigo) + '">' + t + '</button>';
+  _botonesUnPdf: function (codigo, booking) {
+    const b = (modo, t, cl) => '<button type="button" class="' + cl + ' boton-chico" data-acpdf="' + modo + '" data-cod="' + esc(codigo) + '" data-bk="' + esc(booking || '') + '">' + t + '</button>';
     return b('abrir', '📄 Abrir PDF único', 'boton-primario') + ' ' + b('bajar', '⬇ Descargar', 'boton-secundario');
   },
   /** Une EIR/Ticket + GRE + GRT del servicio en un solo PDF. */
-  _unirPdf: async function (codigo) {
+  _unirPdf: async function (codigo, booking) {
     const it = this.de(codigo) || {}, impo = String(it.tipo).toUpperCase().indexOf('IMPO') >= 0;
     const partes = [['doc1', impo ? 'TICKET' : 'EIR'], ['grr', 'GRE'], ['grt', 'GRT']].filter(p => (it[p[0]] || {}).url);
     if (!partes.length) throw new Error('Este servicio aún no tiene documentos del acarreo.');
@@ -45,7 +45,7 @@ const FormAcarreoDocs = {
         else await self._agregarFoto(doc, new File([a.u8], a.que, { type: a.tipo }));
       } catch (e) { throw new Error('El ' + a.que + ' no se pudo unir al PDF: ' + (e.message || e)); }
     }
-    const bk = String((it.doc1 || {}).nombre || '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/\s+(EIR|TICKET)$/i, '').trim() || codigo;
+    const bk = String(booking || '').replace(/^\s*-\s*$/, '').trim() || codigo; // el archivo lleva el booking; si no hay, el código
     const nombre = (bk + ' ' + partes.map(p => p[1]).join('-')).replace(/[\\/:*?"<>|]/g, '-') + '.pdf';
     doc.setTitle(nombre.replace(/\.pdf$/, ''), { showInWindowTitleBar: true });
     return { blob: new Blob([await doc.save()], { type: 'application/pdf' }), nombre: nombre, faltan: 3 - partes.length };
@@ -66,7 +66,7 @@ const FormAcarreoDocs = {
     const w = abrir ? window.open('', '_blank') : null; // se abre ya, para que el navegador no la bloquee
     b.disabled = true; b.textContent = 'Uniendo…';
     try {
-      const r = await this._unirPdf(b.dataset.cod), url = URL.createObjectURL(r.blob);
+      const r = await this._unirPdf(b.dataset.cod, b.dataset.bk), url = URL.createObjectURL(r.blob);
       if (w) w.location = url;
       else { const a = document.createElement('a'); a.href = url; a.download = r.nombre; document.body.appendChild(a); a.click(); a.remove(); }
       setTimeout(() => URL.revokeObjectURL(url), 600000);
@@ -117,7 +117,7 @@ const FormAcarreoDocs = {
       '<div style="background:#f1f5f9;border-radius:9px;padding:8px 10px;margin-bottom:10px">' + esc(f['CLIENTE PARA FACTURACIÓN'] || '') + ' · BK ' + esc(f['BOOKING'] || '—') + ' · ' + esc(f['CODIGO SERVICIO'] || '') +
       '<br>Contenedor: <b>' + esc(f['N° CONTENEDOR'] || f['CONTENEDOR'] || it.contenedor || '—') + '</b> · ' + (impo ? 'Importación' : 'Exportación') + '</div>' +
       '<table style="width:100%;border-collapse:collapse">' + docs.map(fila).join('') + '</table>' +
-      (uno && it.n ? '<div style="margin-top:10px;text-align:right">' + this._botonesUnPdf(f['CODIGO SERVICIO']) + '</div>' : '') +
+      (uno && it.n ? '<div style="margin-top:10px;text-align:right">' + this._botonesUnPdf(f['CODIGO SERVICIO'], f['BOOKING']) + '</div>' : '') +
       '<div style="font-size:.75rem;color:#64748b;margin-top:8px">El documento se abre en otra pestaña; desde ahí se imprime o descarga. Solo consulta: para subir o cambiar documentos, pedir a Operaciones.</div>' +
       '<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="boton-secundario" data-x>Cerrar</button></div></div></div>';
     document.body.appendChild(ov);
@@ -237,7 +237,7 @@ const FormAcarreoDocs = {
           ${fila('acD1', doc1, (it.doc1 || {}).url)}
           ${fila('acGrr', 'Guía de Remisión Remitente (GRE)', (it.grr || {}).url)}
           ${fila('acGrt', 'Guía de Remisión Transportista (GRT)', (it.grt || {}).url)}
-          ${self.enUnPdf(f['CLIENTE PARA FACTURACIÓN']) ? '<div style="margin-top:10px;padding:8px 10px;background:#eff6ff;border-radius:9px;font-size:.82rem;color:#1e40af;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>' + esc(f['CLIENTE PARA FACTURACIÓN']) + ' recibe los 3 documentos en <b>un solo PDF</b>. Súbelos aquí por separado; el sistema los une.</span>' + (it.n ? '<span>' + self._botonesUnPdf(cod) + '</span>' : '') + '</div>' : ''}
+          ${self.enUnPdf(f['CLIENTE PARA FACTURACIÓN']) ? '<div style="margin-top:10px;padding:8px 10px;background:#eff6ff;border-radius:9px;font-size:.82rem;color:#1e40af;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>' + esc(f['CLIENTE PARA FACTURACIÓN']) + ' recibe los 3 documentos en <b>un solo PDF</b>. Súbelos aquí por separado; el sistema los une.</span>' + (it.n ? '<span>' + self._botonesUnPdf(cod, f['BOOKING']) + '</span>' : '') + '</div>' : ''}
           <div id="acEstado" style="margin-top:10px;font-size:.85rem"></div>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
             <button type="button" class="boton-secundario" id="acCancelar">Cancelar</button>
@@ -285,7 +285,7 @@ const FormAcarreoDocs = {
   },
 
   /** Enlaces a los 3 documentos (para Facturar). */
-  enlacesHtml: function (codigo, cliente) {
+  enlacesHtml: function (codigo, cliente, booking) {
     const it = this.de(codigo);
     if (!it || !it.n) return '<span style="color:#94a3b8">Documentos del acarreo: aún no se subieron.</span>';
     const a = (u, t) => u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener">📄 ' + t + '</a>' : '<span style="color:#b91c1c">✗ ' + t + '</span>';
@@ -293,7 +293,7 @@ const FormAcarreoDocs = {
     if (this.enUnPdf(cliente)) {
       const est = (d, t) => (d || {}).url ? '<span style="color:#166534">✓ ' + t + '</span>' : '<span style="color:#b91c1c">✗ ' + t + '</span>';
       return '<b>Documentos del acarreo (' + (impo ? 'importación' : 'exportación') + '):</b> ' + est(it.doc1, impo ? 'Ticket' : 'EIR') + ' · ' + est(it.grr, 'GRE') + ' · ' + est(it.grt, 'GRT') +
-        ' &nbsp; ' + this._botonesUnPdf(codigo);
+        ' &nbsp; ' + this._botonesUnPdf(codigo, booking);
     }
     return '<b>Documentos del acarreo (' + (impo ? 'importación' : 'exportación') + '):</b> ' +
       a((it.doc1 || {}).url, impo ? 'Ticket de salida' : 'EIR de salida') + ' · ' +

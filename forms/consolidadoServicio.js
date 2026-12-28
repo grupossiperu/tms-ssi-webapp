@@ -730,7 +730,7 @@ const FormConsolidadoServicio = {
       const caja = q('cajaDocsAcarreoConsol');
       if (!caja) return;
       if (typeof FormAcarreoDocs === 'undefined' || !codigoFijo) { caja.innerHTML = '<span style="color:#94a3b8">Documentos del acarreo: no disponibles para este servicio.</span>'; return; }
-      FormAcarreoDocs.cargar(true).then(function () { caja.innerHTML = FormAcarreoDocs.enlacesHtml(codigoFijo, servicio['CLIENTE PARA FACTURACIÓN']); })
+      FormAcarreoDocs.cargar(true).then(function () { caja.innerHTML = FormAcarreoDocs.enlacesHtml(codigoFijo, servicio['CLIENTE PARA FACTURACIÓN'], servicio['BOOKING']); })
         .catch(function () { caja.innerHTML = '<span style="color:#b91c1c">No se pudieron cargar los documentos del acarreo.</span>'; });
     })();
     function ponerCodigo(forzar) {
