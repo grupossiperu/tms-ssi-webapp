@@ -648,13 +648,21 @@ const FormEstadoResultados = {
 
     const pct = function (v, base) { return base ? (v / base * 100).toFixed(1) + '%' : '-'; };
     const fila = function (t, v, cl) { return '<tr class="' + (cl || '') + '"><td>' + t + '</td><td>' + self._fmt(v) + '</td></tr>'; };
-    cont.querySelector('#erVentas').innerHTML = '<tbody>' +
-      fila('Facturado de viajes', mA.facturado) + fila('Facturado de sobrecostos', mA.scFacturado) + fila('Total facturado', mA.totFacturado, 't') +
-      fila('Falta facturar (viajes + sobrecostos)', mA.porFacturar + mA.scPorFacturar) +
-      fila('Total vendido en viajes', mA.vendido, 't') + fila('+ Total sobrecostos', mA.sobrecostos) +
-      fila('− Total costo', mA.costo) + fila('− Total gasto', mA.gasto) + fila('− Mantenimiento', mA.mantenimiento) +
-      fila('= Utilidad bruta', mA.utilidad, 't') + fila('− Costos fijos', mA.fijos) +
-      fila('= TOTAL UTILIDAD', mA.utilFinal, 'u' + (mA.utilFinal < 0 ? ' neg' : '')) + '</tbody>';
+    // Mismas columnas que costos variables: con IGV, IGV (va a impuestos) y lo que cuenta para la utilidad.
+    const t18 = self.IGV - 1;
+    const fila3 = function (t, v, igv, cl) {
+      return '<tr class="' + (cl || '') + '"><td>' + t + '</td><td>' + self._fmt(v + igv) + '</td><td>' + (igv ? self._fmt(igv) : '-') + '</td><td><b>' + self._fmt(v) + '</b></td></tr>';
+    };
+    const igvCosto = mA.igvPetroleo + mA.igvPeaje, porFact = mA.porFacturar + mA.scPorFacturar;
+    const igvBruta = mA.ingresos * t18 - igvCosto;
+    cont.querySelector('#erVentas').innerHTML = '<thead><tr><th>Concepto</th><th>Con IGV</th><th>IGV a impuestos</th><th>Cuenta</th></tr></thead><tbody>' +
+      fila3('Facturado de viajes', mA.facturado, mA.facturado * t18) + fila3('Facturado de sobrecostos', mA.scFacturado, mA.scFacturado * t18) +
+      fila3('Total facturado', mA.totFacturado, mA.igvVentas, 't') +
+      fila3('Falta facturar (viajes + sobrecostos)', porFact, porFact * t18) +
+      fila3('Total vendido en viajes', mA.vendido, mA.vendido * t18, 't') + fila3('+ Total sobrecostos', mA.sobrecostos, mA.sobrecostos * t18) +
+      fila3('− Total costo', mA.costo, igvCosto) + fila3('− Total gasto', mA.gasto, 0) + fila3('− Mantenimiento', mA.mantenimiento, 0) +
+      fila3('= Utilidad bruta', mA.utilidad, igvBruta, 't') + fila3('− Costos fijos', mA.fijos, mA.igvFijos) +
+      fila3('= TOTAL UTILIDAD', mA.utilFinal, igvBruta - mA.igvFijos, 'u' + (mA.utilFinal < 0 ? ' neg' : '')) + '</tbody>';
     const vars = self.VARIABLES.map(g => ({ t: g.t, costo: g.costo, v: g.v(mA), igv: g.igv ? g.igv(mA) : 0 }));
     const mayor = Math.max.apply(null, vars.map(g => g.v).concat([1]));
     const filaV = g => '<tr><td>' + g.t + '</td><td class="b"><div style="width:' + Math.max(0, g.v / mayor * 100).toFixed(1) + '%"></div></td><td>' + self._fmt(g.v + g.igv) + '</td><td>' + (g.costo ? self._fmt(g.igv) : '-') + '</td><td><b>' + self._fmt(g.v) + '</b></td><td class="p">' + pct(g.v, mA.variables) + '</td></tr>';
