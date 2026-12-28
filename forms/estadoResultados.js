@@ -12,6 +12,17 @@
  * Costos: gastos de viaje, combustible (inicial y recargas) y depósitos
  * adicionales del CONSOLIDADO; mantenimiento (costo de taller de
  * MT_MANTENIMIENTO, solo se reparte por placa).
+ *
+ * 28/12/2026 Dashboard arriba: vendido, facturado, sobrecostos, gasto, costo
+ * y utilidad del mes elegido o de 12 meses, con el detalle de cada gasto.
+ *   Total gasto = combustible + peajes + viáticos + bonos + cochera + llantas
+ *                 + lavado/balanza + otros + depósitos adicionales.
+ *   Total costo = total gasto + mantenimiento.
+ *   Utilidad    = vendido + sobrecostos - total costo. Todo sin IGV.
+ * Combustible repetido: desde octubre 2026 el consolidado trae el petróleo
+ * inicial (estimado) y además la nota de venta real como recarga. Si la
+ * recarga es >= 85% del inicial se toma como el mismo abastecimiento y se
+ * cuenta solo la recarga (casilla para verlo sin esta corrección).
  * Backend: resultadosEstado({token}).
  * -------------------------------------------------------------------------
  */
@@ -25,7 +36,8 @@ const FormEstadoResultados = {
     { k: 'tit', t: 'INGRESOS' },
     { k: 'fletes', t: 'Fletes (tarifa base)' },
     { k: 'adicDestinos', t: 'Destinos adicionales' },
-    { k: 'sobrecostos', t: 'Sobrecostos' },
+    { k: 'vendido', t: 'Total vendido (viajes)', total: true },
+    { k: 'sobrecostos', t: 'Sobrecostos (sin IGV)' },
     { k: 'ingresos', t: 'Total ingresos', total: true },
     { k: 'tit', t: 'COSTOS DE VIAJE' },
     { k: 'viatico', t: 'Viáticos' },
@@ -39,6 +51,7 @@ const FormEstadoResultados = {
     { k: 'tit', t: 'COMBUSTIBLE' },
     { k: 'petroleoInicial', t: 'Petróleo inicial (tracto + genset)' },
     { k: 'recargas', t: 'Recargas en ruta' },
+    { k: 'gasto', t: 'Total gasto de viajes', total: true },
     { k: 'tit', t: 'MANTENIMIENTO' },
     { k: 'mantenimiento', t: 'Talleres y servicios' },
     { k: 'costos', t: 'Total costos', total: true },
@@ -48,9 +61,27 @@ const FormEstadoResultados = {
     { k: 'viajes', t: 'Viajes (culminados + falsos fletes)', cant: true },
     { k: 'sinCons', t: 'Viajes sin consolidado (costos pendientes)', cant: true },
     { k: 'utilViaje', t: 'Utilidad por viaje' },
-    { k: 'facturado', t: 'Ya facturado' },
-    { k: 'porFacturar', t: 'Por facturar' }
+    { k: 'tit', t: 'FACTURACIÓN (SIN IGV)' },
+    { k: 'facturado', t: 'Facturado de viajes' },
+    { k: 'scFacturado', t: 'Facturado de sobrecostos' },
+    { k: 'totFacturado', t: 'Total facturado', total: true },
+    { k: 'porFacturar', t: 'Viajes por facturar' },
+    { k: 'scPorFacturar', t: 'Sobrecostos por facturar' }
   ],
+  // Detalle "En qué se gastó" del dashboard
+  GASTOS: [
+    { t: 'Combustible', v: o => o.petroleoInicial + o.recargas },
+    { t: 'Peajes', v: o => o.peaje },
+    { t: 'Viáticos', v: o => o.viatico },
+    { t: 'Bonos', v: o => o.bonos },
+    { t: 'Cochera', v: o => o.cochera },
+    { t: 'Llantas', v: o => o.llanta },
+    { t: 'Lavado y balanza', v: o => o.lavadoBalanza },
+    { t: 'Otros gastos', v: o => o.otros },
+    { t: 'Depósitos adicionales', v: o => o.adicionales }
+  ],
+  UMBRAL_REPETIDO: 0.85,
+  _unaVez: true,
   COSTOS: ['viatico', 'peaje', 'cochera', 'llanta', 'lavadoBalanza', 'otros', 'bonos', 'adicionales', 'petroleoInicial', 'recargas', 'mantenimiento'],
   MESES: ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'],
 
@@ -93,12 +124,16 @@ const FormEstadoResultados = {
   _vacio: function () {
     const o = {};
     this.LINEAS.forEach(function (l) { if (l.k !== 'tit') o[l.k] = 0; });
+    o.combRepetido = 0; o.nRepetido = 0;
     return o;
   },
   _cerrar: function (o) {
     const self = this;
-    o.ingresos = o.fletes + o.adicDestinos + o.sobrecostos;
+    o.vendido = o.fletes + o.adicDestinos;
+    o.ingresos = o.vendido + o.sobrecostos;
     o.costos = self.COSTOS.reduce(function (a, k) { return a + o[k]; }, 0);
+    o.gasto = o.costos - o.mantenimiento;
+    o.totFacturado = o.facturado + o.scFacturado;
     o.utilidad = o.ingresos - o.costos;
     o.margen = o.ingresos ? o.utilidad / o.ingresos * 100 : 0;
     o.utilViaje = o.viajes ? o.utilidad / o.viajes : 0;
@@ -120,16 +155,25 @@ const FormEstadoResultados = {
       o.fletes += self._soles(s.tarifa1, s.dolares, s.fecha);
       o.adicDestinos += self._soles(s.tarifa2, s.dolares, s.fecha);
       const venta = self._soles(s.tarifa1 + s.tarifa2, s.dolares, s.fecha);
-      if (s.facturado) o.facturado += venta; else o.porFacturar += venta;
+      // Facturado = valor de venta en soles de la factura (con el tipo de cambio de la factura).
+      if (s.facturado) o.facturado += Number(s.facturado.soles) > 0 ? Number(s.facturado.soles) : venta; else o.porFacturar += venta;
       if (!s.costos) { o.sinCons += 1; return; }
-      ['viatico', 'peaje', 'cochera', 'llanta', 'lavadoBalanza', 'otros', 'bonos', 'adicionales', 'petroleoInicial', 'recargas']
+      ['viatico', 'peaje', 'cochera', 'llanta', 'lavadoBalanza', 'otros', 'bonos', 'adicionales', 'recargas']
         .forEach(function (c) { o[c] += Number(s.costos[c]) || 0; });
+      const ini = Number(s.costos.petroleoInicial) || 0, rec = Number(s.costos.recargas) || 0;
+      if (ini > 0 && rec >= ini * self.UMBRAL_REPETIDO) {
+        o.combRepetido += ini; o.nRepetido += 1;
+        if (!self._unaVez) o.petroleoInicial += ini;
+      } else o.petroleoInicial += ini;
     });
     d.sobrecostos.forEach(function (x) {
       if (!f.sobrecosto(x)) return;
       const k = claveDe(x, 'sobrecosto');
       if (k === null) return;
-      tomar(k).sobrecostos += self._soles(x.total, x.dolares, x.fecha);
+      // El sobrecosto se registra con IGV; las ventas van sin IGV: se lleva a la misma base.
+      const o = tomar(k), sc = self._soles(x.total, x.dolares, x.fecha) / 1.18;
+      o.sobrecostos += sc;
+      if (/(FACT\.|\sF\.)\s*$/.test(String(x.tipo || '').trim().toUpperCase())) o.scFacturado += sc; else o.scPorFacturar += sc;
     });
     if (filtroMant) {
       d.mantenimiento.forEach(function (m) {
@@ -172,6 +216,20 @@ const FormEstadoResultados = {
         .er-nota{ font-size:.76rem; color:#64748b; margin:-6px 0 12px; }
         .er-grid{ display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:12px; }
         @media (max-width: 1100px){ .er-grid{ grid-template-columns:1fr; } }
+        .er-dash-cab{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-bottom:10px; }
+        .er-dash-cab h3{ margin:0; color:#1c3a5e; font-size:1rem; }
+        .er-dash-cab select{ padding:5px 9px; border-radius:7px; border:1px solid #c7ced8; font-weight:700; color:#1c3a5e; }
+        .er-dash-cab label{ display:flex; align-items:center; gap:6px; font-size:.78rem; color:#475569; margin:0 0 0 auto; cursor:pointer; }
+        .er-dash-cab label input{ width:auto; margin:0; }
+        .er-lista{ width:100%; border-collapse:collapse; font-size:.84rem; font-variant-numeric:tabular-nums; }
+        .er-lista td{ padding:6px 4px; border-bottom:1px solid #eef2f6; text-align:right; white-space:nowrap; }
+        .er-lista td:first-child{ text-align:left; white-space:normal; }
+        .er-lista td.p{ color:#64748b; width:58px; }
+        .er-lista td.b{ width:34%; }
+        .er-lista td.b div{ background:#1c3a5e; height:10px; border-radius:0 4px 4px 0; min-width:1px; }
+        .er-lista tr.t td{ font-weight:800; color:#1c3a5e; border-top:1.5px solid #c7ced8; }
+        .er-lista tr.u td{ background:#dcfce7; color:#166534; font-weight:800; font-size:.95rem; }
+        .er-lista tr.u.neg td{ background:#fee2e2; color:#b91c1c; }
       </style>
       <div class="er-barra">
         <div class="campo"><label>Hasta el mes</label><select id="erHasta">${meses.map(m => '<option value="' + m + '">' + nombreMes(m) + '</option>').join('')}</select></div>
@@ -183,7 +241,15 @@ const FormEstadoResultados = {
         <button class="boton-secundario" type="button" id="erRecargar">Actualizar</button>
         <button class="boton-primario" type="button" id="erExportar">Exportar a Excel</button>
       </div>
+      <div class="er-dash-cab"><h3 id="erDashTit">Dashboard</h3>
+        <select id="erDashPer" aria-label="Período del dashboard"><option value="mes">Mes elegido</option><option value="12">Últimos 12 meses</option></select>
+        <label title="Si el abastecimiento real está cargado como recarga, no se suma también el petróleo inicial estimado"><input type="checkbox" id="erUnaVez"${self._unaVez ? ' checked' : ''}> No contar dos veces el combustible</label>
+      </div>
       <div class="res-kpis" id="erKpis"></div>
+      <div class="er-grid" style="margin-bottom:14px">
+        <div class="res-card"><h3>Ventas, facturación y utilidad (S/)</h3><table class="er-lista" id="erVentas"></table></div>
+        <div class="res-card"><h3>En qué se gastó (S/)</h3><table class="er-lista" id="erGastos"></table></div>
+      </div>
       <div class="er-nota" id="erNota"></div>
       <div class="er-tabla-wrap"><table class="er-tabla" id="erTabla"></table></div>
       <div class="er-grid">
@@ -217,6 +283,8 @@ const FormEstadoResultados = {
     self._ms.destino.setOpciones(unicos('destino'));
 
     cont.querySelector('#erHasta').addEventListener('change', repintar);
+    cont.querySelector('#erDashPer').addEventListener('change', repintar);
+    cont.querySelector('#erUnaVez').addEventListener('change', function () { self._unaVez = this.checked; repintar(); });
     cont.querySelector('#erAgrupar').addEventListener('change', function () { self._pintarGrupos(cont); });
     cont.querySelector('#erPeriodoGrupo').addEventListener('change', function () { self._pintarGrupos(cont); });
     cont.querySelector('#erLimpiar').addEventListener('click', function () {
@@ -281,25 +349,49 @@ const FormEstadoResultados = {
     });
     cont.querySelector('#erTabla').innerHTML = h + '</tbody>';
 
-    // KPIs: mes elegido vs mes anterior
-    const mA = porMes[hasta] ? porMes[hasta] : self._cerrar(self._vacio());
-    const mP = porMes[meses[10]] ? porMes[meses[10]] : self._cerrar(self._vacio());
-    const delta = function (a, b, inv) {
+    // Dashboard: mes elegido (comparado con el anterior) o los 12 meses
+    const doce = cont.querySelector('#erDashPer').value === '12';
+    const mA = doce ? total : (porMes[hasta] || self._cerrar(self._vacio()));
+    const mP = doce ? null : (porMes[meses[10]] || self._cerrar(self._vacio()));
+    cont.querySelector('#erDashTit').textContent = 'Dashboard · ' + (doce ? '12 meses a ' + nombre(hasta) : nombre(hasta));
+    const delta = function (k, inv) {
+      if (!mP) return '';
+      const a = mA[k], b = mP[k];
       if (!b) return '<div class="k-delta igual">sin datos del mes anterior</div>';
       const p = (a - b) / Math.abs(b) * 100;
       const sube = p > 0.5, baja = p < -0.5;
       const bueno = inv ? baja : sube;
       return '<div class="k-delta ' + (sube || baja ? (bueno ? 'sube' : 'baja') : 'igual') + '">' + (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + Math.abs(p).toFixed(1) + '% vs ' + nombre(meses[10]) + '</div>';
     };
+    const kpi = function (color, tit, k, sub, inv) {
+      return '<div class="res-kpi ' + color + '"><div class="k-tit">' + tit + '</div><div class="k-val">S/ ' + self._fmt(mA[k]) + '</div>' + delta(k, inv) + '<div class="k-sub">' + sub + '</div></div>';
+    };
     cont.querySelector('#erKpis').innerHTML =
-      '<div class="res-kpi k-verde"><div class="k-tit">Ingresos ' + nombre(hasta) + '</div><div class="k-val">S/ ' + self._fmt(mA.ingresos) + '</div>' + delta(mA.ingresos, mP.ingresos) + '</div>' +
-      '<div class="res-kpi k-rojo"><div class="k-tit">Costos ' + nombre(hasta) + '</div><div class="k-val">S/ ' + self._fmt(mA.costos) + '</div>' + delta(mA.costos, mP.costos, true) + '</div>' +
-      '<div class="res-kpi k-morado"><div class="k-tit">Utilidad bruta</div><div class="k-val">S/ ' + self._fmt(mA.utilidad) + '</div>' + delta(mA.utilidad, mP.utilidad) + '</div>' +
-      '<div class="res-kpi k-naranja"><div class="k-tit">Margen</div><div class="k-val">' + (mA.ingresos ? mA.margen.toFixed(1) : '0.0') + '%</div><div class="k-sub">mes anterior ' + (mP.ingresos ? mP.margen.toFixed(1) : '0.0') + '%</div></div>' +
-      '<div class="res-kpi"><div class="k-tit">Viajes</div><div class="k-val">' + mA.viajes + '</div>' + delta(mA.viajes, mP.viajes) + '</div>' +
-      '<div class="res-kpi k-cian"><div class="k-tit">Por facturar (12 meses)</div><div class="k-val">S/ ' + self._fmt(total.porFacturar) + '</div><div class="k-sub">' + total.sinCons + ' viaje(s) sin consolidado</div></div>';
+      kpi('k-verde', 'Total vendido', 'vendido', mA.viajes + ' viaje(s)') +
+      kpi('k-cian', 'Total facturado', 'totFacturado', 'viajes + sobrecostos') +
+      kpi('', 'Total sobrecostos', 'sobrecostos', 'facturado S/ ' + self._fmt(mA.scFacturado)) +
+      kpi('k-naranja', 'Total gasto', 'gasto', 'gastos de los viajes', true) +
+      kpi('k-rojo', 'Total costo', 'costos', f.incluyeMant ? 'gasto + mantenimiento' : 'sin mantenimiento (por el filtro)', true) +
+      kpi('k-morado', 'Total utilidad', 'utilidad', 'margen ' + (mA.ingresos ? mA.margen.toFixed(1) : '0.0') + '%');
+
+    const pct = function (v, base) { return base ? (v / base * 100).toFixed(1) + '%' : '-'; };
+    const fila = function (t, v, cl) { return '<tr class="' + (cl || '') + '"><td>' + t + '</td><td>' + self._fmt(v) + '</td></tr>'; };
+    cont.querySelector('#erVentas').innerHTML = '<tbody>' +
+      fila('Facturado de viajes', mA.facturado) + fila('Facturado de sobrecostos', mA.scFacturado) + fila('Total facturado', mA.totFacturado, 't') +
+      fila('Falta facturar (viajes + sobrecostos)', mA.porFacturar + mA.scPorFacturar) +
+      fila('Total vendido en viajes', mA.vendido, 't') + fila('+ Total sobrecostos', mA.sobrecostos) +
+      fila('− Total gasto', mA.gasto) + fila('− Mantenimiento', mA.mantenimiento) +
+      fila('= TOTAL UTILIDAD', mA.utilidad, 'u' + (mA.utilidad < 0 ? ' neg' : '')) + '</tbody>';
+    const gastos = self.GASTOS.map(g => ({ t: g.t, v: g.v(mA) }));
+    const mayor = Math.max.apply(null, gastos.map(g => g.v).concat([1]));
+    cont.querySelector('#erGastos').innerHTML = '<tbody>' +
+      gastos.map(g => '<tr><td>' + g.t + '</td><td class="b"><div style="width:' + Math.max(0, g.v / mayor * 100).toFixed(1) + '%"></div></td><td>' + self._fmt(g.v) + '</td><td class="p">' + pct(g.v, mA.gasto) + '</td></tr>').join('') +
+      '<tr class="t"><td>TOTAL GASTO</td><td></td><td>' + self._fmt(mA.gasto) + '</td><td class="p">100%</td></tr>' +
+      '<tr><td>Mantenimiento</td><td></td><td>' + (f.incluyeMant ? self._fmt(mA.mantenimiento) : 'no aplica') + '</td><td></td></tr>' +
+      '<tr class="t"><td>TOTAL COSTO</td><td></td><td>' + self._fmt(mA.costos) + '</td><td></td></tr></tbody>';
     cont.querySelector('#erNota').textContent = 'Ingresos por fecha del servicio (culminados y falsos fletes); dólares convertidos con el tipo de cambio de cada fecha. ' +
-      'Los costos salen del consolidado: los viajes sin consolidado suman ingreso pero aún no costo.' +
+      'Todo sin IGV. Los costos salen del consolidado: ' + (mA.sinCons ? mA.sinCons + ' viaje(s) de este período aún no tienen consolidado y suman ingreso sin costo.' : 'todos los viajes de este período ya lo tienen.') +
+      (mA.nRepetido ? (self._unaVez ? ' En ' + mA.nRepetido + ' viaje(s) el combustible estaba dos veces (inicial y recarga): se contó una sola vez y se quitaron S/ ' : ' ⚠ En ' + mA.nRepetido + ' viaje(s) el combustible está sumado dos veces: sobran S/ ') + self._fmt(mA.combRepetido) + '.' : '') +
       (f.incluyeMant ? '' : ' El mantenimiento no se incluye porque hay filtro de cliente, conductor o destino.');
 
     // Gráfico

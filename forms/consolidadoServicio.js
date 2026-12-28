@@ -152,12 +152,13 @@ const FormConsolidadoServicio = {
               <div></div>
               ${c('Almacén de salida', 'txtAlmacenSalidaConsol', s('DEPOSITO DE RETIRO'), true)}
               ${c('Destino 1', 'txtDestino1Consol', s('DESTINO 1'), true)}
-              ${c('Tarifa 1', 'txtTarifa1Consol', s('TARIFA 1'), true)}
+              ${c('Tarifa 1', 'txtTarifa1Consol', s('TARIFA 1'), true, '', true)}
               ${c('Almacén de llegada', 'txtAlmacenLlegadaConsol', s('DEPOSITO DE DEVOLUCION'), true)}
               ${c('Destinos adicionales', 'txtDestino2Consol', esc(destino2), false, 'span2', tieneDestino2)}
               ${c('Tarifa adicional', 'txtTarifa2Consol', s('TARIFA 2'), false, '', tieneDestino2)}
               ${k('Venta total por viaje', 'txtVentaTotalConsol')}
-              ${tieneDestino2 ? '<div class="nota-campo">Los destinos adicionales y su tarifa vienen del registro del servicio.</div>' : ''}
+              <div class="nota-campo">La tarifa${tieneDestino2 ? ' y los destinos adicionales vienen' : ' viene'} del registro del servicio.
+                <button type="button" class="boton-secundario boton-chico" id="btnCorregirTarifaConsol" style="display:none;margin-left:6px" disabled>✎ Corregir tarifa</button></div>
             </div>
           </div>
 
@@ -1095,6 +1096,21 @@ const FormConsolidadoServicio = {
     calcularRecorridos();
     calcularTodo();
     actualizarFaltantes();
-    cargarApoyo();
+    // Corregir la tarifa: se cambia en el servicio y se vuelve aquí sin perder lo escrito.
+    // Se habilita cuando ya cargaron los datos de apoyo, para no interrumpirlos.
+    const btnTarifa = q('btnCorregirTarifaConsol');
+    if (FormServicio.puedeCorregirTarifa()) btnTarifa.style.display = '';
+    protegerClic(btnTarifa, async function () {
+      const fila = self._filaServicioOrigen;
+      await FormServicio.corregirTarifa({ fila: fila }, async function () {
+        const n = await llamarBackend('cargarDatosServicioParaConsolidado', { fila: fila });
+        if (!document.body.contains(raiz)) return;
+        if (!respuestaValida(n) || !n || typeof n !== 'object') { mostrarMensaje('No se pudo releer la tarifa. Cierre y vuelva a abrir el consolidado.', 'error'); return; }
+        q('txtTarifa1Consol').value = n['TARIFA 1'];
+        q('txtTarifa2Consol').value = n['TARIFA 2'];
+        calcularTodo(); actualizarFaltantes();
+      });
+    });
+    cargarApoyo().finally(function () { btnTarifa.disabled = false; });
   }
 };

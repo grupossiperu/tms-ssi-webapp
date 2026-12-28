@@ -88,7 +88,7 @@ const FormFacturaViaje = {
         <span>Fecha servicio: <b>${fechaTxt(datos.fechaServicio) || '-'}</b></span>
         <span>Código: <b>${esc(datos.codigoServicio || '-')}</b></span>
         <span>Placa: <b>${esc(datos.placa || '-')}</b></span>
-        <span>Venta: <b>$ ${(datos.ventaDolares||0).toFixed(2)}</b></span>
+        <span>Venta: <b id="cabVentaFact">$ ${(datos.ventaDolares||0).toFixed(2)}</b></span>
       </div>
       <div id="factDocsAcarreo" style="margin:-4px 0 10px;padding:7px 10px;border:1px dashed #cbd5e1;border-radius:9px;font-size:.82rem;color:#334155">Cargando documentos del acarreo…</div>
 
@@ -106,7 +106,8 @@ const FormFacturaViaje = {
           <div class="seg">
             <div class="seg-tit"><span class="seg-num">2</span> Venta</div>
             <div class="g">
-              <div class="campo"><label>Valor venta ($)</label><input id="txtValorVentaFact" disabled></div>
+              <div class="campo"><label>Valor venta ($)</label><input id="txtValorVentaFact" disabled>
+                <button type="button" class="btn-agregar" id="btnCorregirTarifaFact" style="display:none;margin:6px 0 0">✎ Corregir tarifa</button></div>
               <div class="campo"><label>IGV 18% ($)</label><input id="txtIGVFact" disabled></div>
               <div class="campo"><label>Precio venta ($)</label><input id="txtPrecioVentaFact" disabled></div>
               <div class="campo"><label>Venta en soles (S/)</label><input id="txtVentaSolesFact" disabled></div>
@@ -402,6 +403,20 @@ const FormFacturaViaje = {
     raiz.querySelector('#cboPorcentajeDetraccionFact').addEventListener('change', programarDetraccion);
 
     raiz.querySelector('#btnInicioFact').addEventListener('click', cerrarPanel);
+
+    // Corregir la tarifa: se cambia en el servicio y aquí se vuelve a leer, sin perder lo escrito.
+    const btnTarifa = raiz.querySelector('#btnCorregirTarifaFact');
+    if (FormServicio.puedeCorregirTarifa()) btnTarifa.style.display = '';
+    protegerClic(btnTarifa, async function () {
+      await FormServicio.corregirTarifa({ codigo: datos.codigoServicio }, async function () {
+        const n = await llamarBackend('cargarDatosFacturaViaje', { fila: self._fila });
+        if (!document.body.contains(raiz)) return;
+        if (!respuestaValida(n) || typeof n.ventaDolares !== 'number') { mostrarMensaje('No se pudo releer la tarifa. Cierre y vuelva a abrir la factura.', 'error'); return; }
+        raiz.querySelector('#txtVentaDolaresFact').value = n.ventaDolares.toFixed(2);
+        raiz.querySelector('#cabVentaFact').textContent = '$ ' + n.ventaDolares.toFixed(2);
+        calcularVenta(); programarDetraccion();
+      });
+    });
 
     // No se cobra: marca el viaje como NO FACTURABLE (sin factura, GRE ni GRT), con motivo y huella.
     const rolNF = (typeof Sesion !== 'undefined' && Sesion.datos && Sesion.datos()) ? Sesion.datos().rol : '';

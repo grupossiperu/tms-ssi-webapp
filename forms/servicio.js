@@ -16,9 +16,58 @@ const FormServicio = {
   _modoEdicion: false,
   _filaEdicion: null,
 
+  /** Solo quien puede editar servicios puede corregir la tarifa. */
+  puedeCorregirTarifa: function () {
+    return typeof Sesion !== 'undefined' && Sesion.puede('OPER');
+  },
+
+  /**
+   * Corregir la tarifa desde Facturar, Depósito o Consolidado. La tarifa vive en
+   * el servicio (el consolidado y la factura la copian de ahí), por eso se abre
+   * el servicio y al grabar o cancelar se vuelve a la ventana de origen, con
+   * todo lo que ya estaba escrito.
+   *   ref: { fila } o { codigo }   alVolver: refresca la ventana de origen
+   */
+  corregirTarifa: async function (ref, alVolver) {
+    if (!this.puedeCorregirTarifa()) { mostrarMensaje('Su usuario no puede editar servicios. Pida la corrección a Operaciones o al Maestro.', 'error'); return; }
+    let fila = ref.fila;
+    if (!fila) {
+      const cod = String(ref.codigo || '').trim().toUpperCase().replace(/-T\d+$/, '');
+      const lista = await llamarBackend('listarServiciosPendientes', {});
+      const s = (Array.isArray(lista) ? lista : []).find(function (x) { return cod && String(x['CODIGO SERVICIO'] || '').trim().toUpperCase() === cod; });
+      if (!s) { mostrarMensaje('No se encontró el servicio ' + cod + '.', 'error'); return; }
+      fila = s._fila;
+    }
+    guardarPanelDebajo(alVolver);
+    try {
+      await this.abrir(fila, { volver: cerrarPanel, corregirTarifa: true });
+    } catch (e) {
+      cerrarPanel();
+      mostrarMensaje('No se pudo abrir el servicio. Intente de nuevo.', 'error');
+      return;
+    }
+    const campo = document.getElementById('txtTarifa1Servicio');
+    if (!campo) return;
+    const conMoneda = function () {
+      // Sin símbolo el servidor lo tomaría como soles: aquí el monto por defecto es en dólares.
+      if (campo.value.trim() && !/\$|S\//i.test(campo.value)) campo.value = '$ ' + campo.value.trim();
+    };
+    if (!(this._numero(campo.value) > 0)) {
+      const dolares = document.querySelector('.boton-moneda[data-campo="txtTarifa1Servicio"][data-moneda="D"]');
+      if (dolares) dolares.click();
+    }
+    campo.addEventListener('change', conMoneda);
+    campo.style.cssText += ';border:2px solid #f59e0b;background:#fffbeb';
+    campo.scrollIntoView({ block: 'center' });
+    campo.focus(); campo.select();
+    _refrescarSnapshotFormulario();
+  },
+
   abrir: async function (filaEdicion, opts) {
     // opts.volver: función a llamar después de grabar (p. ej. volver a Programación)
     this._volver = (opts && typeof opts.volver === 'function') ? opts.volver : null;
+    // Corrección puntual: cambia este servicio, no la tabla de Tarifas.
+    this._corregirTarifa = !!(opts && opts.corregirTarifa);
     const datos = await llamarBackend('datosIniciales_Servicio', {});
     this._datos = datos;
     this._modoEdicion = !!filaEdicion;
@@ -1602,7 +1651,7 @@ const FormServicio = {
         // Si el usuario dejó la tarifa autocompletada por el buscador, no es
         // nueva. Si la tipeó/modificó a mano, se guarda como tarifa vigente
         // nueva en el módulo de Tarifas.
-        tarifaEsNueva: !raiz.querySelector('#txtTarifa1Servicio').dataset.autocompletada,
+        tarifaEsNueva: !self._corregirTarifa && !raiz.querySelector('#txtTarifa1Servicio').dataset.autocompletada,
         modoEdicion: self._modoEdicion,
         filaEdicion: self._filaEdicion
       };

@@ -205,6 +205,26 @@ function solicitarCierrePanel() {
 function cerrarPanel() {
   contenedorPanel.innerHTML = '';
   _snapshotFormulario = null;
+  // Si debajo había una ventana guardada (guardarPanelDebajo), se vuelve a ella tal como estaba.
+  if (_panelDebajo) {
+    const p = _panelDebajo;
+    _panelDebajo = null;
+    contenedorPanel.appendChild(p.nodos);
+    _snapshotFormulario = p.snapshot;
+    if (typeof p.alVolver === 'function') p.alVolver();
+  }
+}
+
+/**
+ * Guarda la ventana abierta (con todo lo escrito) para abrir otra encima.
+ * Al cerrar la de encima, cerrarPanel() la devuelve y llama a alVolver().
+ */
+let _panelDebajo = null;
+function guardarPanelDebajo(alVolver) {
+  const nodos = document.createDocumentFragment();
+  const snapshot = _snapshotFormulario;
+  while (contenedorPanel.firstChild) nodos.appendChild(contenedorPanel.firstChild);
+  _panelDebajo = { nodos: nodos, snapshot: snapshot, alVolver: alVolver };
 }
 
 /**
@@ -368,6 +388,7 @@ const Sesion = {
 
   vencida: function () {
     this._borrar();
+    _panelDebajo = null;
     if (typeof cerrarPanel === 'function') cerrarPanel();
     this.mostrarLogin('Su sesión venció. Ingrese nuevamente.');
   },
@@ -446,6 +467,7 @@ const Sesion = {
   pedirCambio: function () {
     const self = this;
     document.body.classList.add('sin-sesion');
+    _panelDebajo = null;
     if (typeof cerrarPanel === 'function') cerrarPanel();
     const conocida = !!self._claveIngresada;
     const d = self._d || {};

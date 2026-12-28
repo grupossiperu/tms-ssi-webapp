@@ -395,7 +395,7 @@ const FormDeposito = {
           <td>${soles(numero(f['PEAJE']) + numero(f['VIATICO']) + numero(f['COCHERA']))}<div class="sub">P ${numero(f['PEAJE']).toFixed(0)} · V ${numero(f['VIATICO']).toFixed(0)} · C ${numero(f['COCHERA']).toFixed(0)}</div></td>
           <td>${soles(numero(f['TOTAL POR VIAJE']))}</td>
           <td><b>${soles(base)}</b></td>
-          <td><b>${mon}${(tarifaBase + tarifaAdic).toFixed(2)}</b>${tarifaAdic > 0 ? '<div class="sub">' + tarifaBase.toFixed(2) + ' + ' + tarifaAdic.toFixed(2) + ' adic.</div>' : ''}</td>
+          <td><b>${mon}${(tarifaBase + tarifaAdic).toFixed(2)}</b>${tarifaAdic > 0 ? '<div class="sub">' + tarifaBase.toFixed(2) + ' + ' + tarifaAdic.toFixed(2) + ' adic.</div>' : ''}${FormServicio.puedeCorregirTarifa() ? '<div style="margin-top:3px;"><button type="button" class="dep-mini btn-tarifa" title="Corregir la tarifa de este servicio">✎ Tarifa</button></div>' : ''}</td>
           <td>${adicHtml}</td>
           <td style="text-align:center;"><input type="checkbox" class="chk-depositado" ${depositado ? 'checked' : ''} title="Marcar cuando gerencia ya depositó el monto"></td>`;
 
@@ -411,6 +411,12 @@ const FormDeposito = {
         tr.querySelector('.btn-adic').addEventListener('click', function (ev) {
           ev.stopPropagation();
           abrirDetalle(f._fila, 'servicios');
+        });
+
+        const btnTarifa = tr.querySelector('.btn-tarifa');
+        if (btnTarifa) btnTarifa.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          FormServicio.corregirTarifa({ fila: f._fila }, cargarTodo);
         });
 
         tr.addEventListener('click', function () { FormServicio.abrir(f._fila); });
