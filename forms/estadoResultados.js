@@ -15,15 +15,23 @@
  *
  * 28/12/2026 Dashboard arriba: vendido, facturado, sobrecostos, gasto, costo
  * y utilidad del mes elegido o de 12 meses, con el detalle de cada gasto.
- *   Total gasto = combustible + peajes + viáticos + bonos + cochera + llantas
- *                 + lavado/balanza + otros + depósitos adicionales.
- *   Total costo = total gasto + mantenimiento.
- *   Utilidad    = vendido + sobrecostos - total costo. Todo sin IGV.
+ * Regla de costos (28/12/2026, definida por Adrián). Todo queda sin IGV:
+ *   COSTO  = petróleo y peaje: solo la base imponible (monto / 1.18). El 18%
+ *            restante no es costo, va a la cuenta de impuestos (crédito de IGV).
+ *   GASTO  = monto completo: peaje S.D.C.F., peaje adicional, viáticos, cochera,
+ *            llantas, lavado, otros y todos los bonos del conductor.
+ *   Costos variables = costo + gasto.
+ *   Costos fijos = planilla, local, energía, etc., importados de un Excel.
+ *   Utilidad bruta = vendido + sobrecostos - variables - mantenimiento.
+ *   Utilidad final = utilidad bruta - costos fijos.
+ *   No cuentan: la balanza (se traslada al cliente) y los depósitos adicionales
+ *   (son la forma de pagar gastos que ya están en su propio concepto).
+ * Los costos fijos importados se guardan en este navegador (localStorage).
  * Combustible repetido: desde octubre 2026 el consolidado trae el petróleo
  * inicial (estimado) y además la nota de venta real como recarga. Si la
  * recarga es >= 60% del inicial se toma como el mismo abastecimiento y se
  * cuenta solo la recarga (casilla para verlo sin esta corrección).
- * Backend: resultadosEstado({token}).
+ * Backend: resultadosEstado({token}) y consolidadoExportar (separa S.D.C.F., peaje adicional y balanza).
  * -------------------------------------------------------------------------
  */
 const FormEstadoResultados = {
@@ -39,50 +47,68 @@ const FormEstadoResultados = {
     { k: 'vendido', t: 'Total vendido (viajes)', total: true },
     { k: 'sobrecostos', t: 'Sobrecostos (sin IGV)' },
     { k: 'ingresos', t: 'Total ingresos', total: true },
-    { k: 'tit', t: 'COSTOS DE VIAJE' },
-    { k: 'viatico', t: 'Viáticos' },
-    { k: 'peaje', t: 'Peajes' },
-    { k: 'cochera', t: 'Cochera' },
-    { k: 'llanta', t: 'Llantas' },
-    { k: 'lavadoBalanza', t: 'Lavado y balanza' },
-    { k: 'otros', t: 'Otros gastos' },
-    { k: 'bonos', t: 'Bonos (bono + dominical + feriado)' },
-    { k: 'adicionales', t: 'Depósitos adicionales' },
-    { k: 'tit', t: 'COMBUSTIBLE' },
+    { k: 'tit', t: 'COSTOS VARIABLES · COSTO (BASE IMPONIBLE, SIN IGV)' },
     { k: 'petroleoInicial', t: 'Petróleo inicial (tracto + genset)' },
     { k: 'recargas', t: 'Recargas en ruta' },
-    { k: 'gasto', t: 'Total gasto de viajes', total: true },
-    { k: 'tit', t: 'MANTENIMIENTO' },
-    { k: 'mantenimiento', t: 'Talleres y servicios' },
-    { k: 'costos', t: 'Total costos', total: true },
-    { k: 'utilidad', t: 'UTILIDAD BRUTA', total: true, fuerte: true },
-    { k: 'margen', t: 'Margen %', pct: true },
+    { k: 'peaje', t: 'Peaje' },
+    { k: 'costo', t: 'Total costo', total: true },
+    { k: 'tit', t: 'COSTOS VARIABLES · GASTO (MONTO COMPLETO)' },
+    { k: 'peajeSdcf', t: 'Peaje S.D.C.F.' },
+    { k: 'peajeAdic', t: 'Peaje adicional' },
+    { k: 'viatico', t: 'Viáticos' },
+    { k: 'cochera', t: 'Cochera' },
+    { k: 'llanta', t: 'Llantas' },
+    { k: 'lavado', t: 'Lavado' },
+    { k: 'otros', t: 'Otros' },
+    { k: 'bonos', t: 'Bonos (bono + dominical + feriado)' },
+    { k: 'gasto', t: 'Total gasto', total: true },
+    { k: 'variables', t: 'TOTAL COSTOS VARIABLES', total: true },
+    { k: 'mantenimiento', t: 'Mantenimiento (talleres y servicios)' },
+    { k: 'utilidad', t: 'UTILIDAD BRUTA (antes de costos fijos)', total: true, fuerte: true },
+    { k: 'margen', t: 'Margen bruto %', pct: true },
+    { k: 'tit', t: 'COSTOS FIJOS' },
+    { k: 'fijos', t: 'Total costos fijos (Excel importado)' },
+    { k: 'utilFinal', t: 'UTILIDAD DESPUÉS DE COSTOS FIJOS', total: true, fuerte: true },
+    { k: 'margenFinal', t: 'Margen final %', pct: true },
     { k: 'tit', t: 'INDICADORES' },
     { k: 'viajes', t: 'Viajes (culminados + falsos fletes)', cant: true },
     { k: 'sinCons', t: 'Viajes sin consolidado (costos pendientes)', cant: true },
-    { k: 'utilViaje', t: 'Utilidad por viaje' },
+    { k: 'utilViaje', t: 'Utilidad bruta por viaje' },
     { k: 'tit', t: 'FACTURACIÓN (SIN IGV)' },
     { k: 'facturado', t: 'Facturado de viajes' },
     { k: 'scFacturado', t: 'Facturado de sobrecostos' },
     { k: 'totFacturado', t: 'Total facturado', total: true },
     { k: 'porFacturar', t: 'Viajes por facturar' },
-    { k: 'scPorFacturar', t: 'Sobrecostos por facturar' }
+    { k: 'scPorFacturar', t: 'Sobrecostos por facturar' },
+    { k: 'tit', t: 'IMPUESTOS (IGV, REFERENCIAL)' },
+    { k: 'igvVentas', t: 'IGV de lo facturado' },
+    { k: 'igvPetroleo', t: 'IGV del petróleo' },
+    { k: 'igvPeaje', t: 'IGV del peaje' },
+    { k: 'igvFijos', t: 'IGV de costos fijos con factura' },
+    { k: 'igvNeto', t: 'IGV de ventas menos IGV de compras', total: true },
+    { k: 'tit', t: 'NO CUENTAN COMO COSTO' },
+    { k: 'balanza', t: 'Balanza (se traslada al cliente)' },
+    { k: 'adicionales', t: 'Depósitos adicionales (ya están en cada gasto)' }
   ],
-  // Detalle "En qué se gastó" del dashboard
-  GASTOS: [
-    { t: 'Combustible', v: o => o.petroleoInicial + o.recargas },
-    { t: 'Peajes', v: o => o.peaje },
+  // Cuadro de costos variables del dashboard. igv: campo con el impuesto que se separa.
+  VARIABLES: [
+    { t: 'Petróleo', v: o => o.petroleoInicial + o.recargas, igv: o => o.igvPetroleo, costo: true },
+    { t: 'Peaje', v: o => o.peaje, igv: o => o.igvPeaje, costo: true },
+    { t: 'Peaje S.D.C.F.', v: o => o.peajeSdcf },
+    { t: 'Peaje adicional', v: o => o.peajeAdic },
     { t: 'Viáticos', v: o => o.viatico },
-    { t: 'Bonos', v: o => o.bonos },
     { t: 'Cochera', v: o => o.cochera },
     { t: 'Llantas', v: o => o.llanta },
-    { t: 'Lavado y balanza', v: o => o.lavadoBalanza },
-    { t: 'Otros gastos', v: o => o.otros },
-    { t: 'Depósitos adicionales', v: o => o.adicionales }
+    { t: 'Lavado', v: o => o.lavado },
+    { t: 'Otros', v: o => o.otros },
+    { t: 'Bonos de conductores', v: o => o.bonos }
   ],
+  IGV: 1.18,
+  CLAVE_FIJOS: 'tms_costos_fijos_v1',
   UMBRAL_REPETIDO: 0.6,
   _unaVez: true,
-  COSTOS: ['viatico', 'peaje', 'cochera', 'llanta', 'lavadoBalanza', 'otros', 'bonos', 'adicionales', 'petroleoInicial', 'recargas', 'mantenimiento'],
+  COSTO: ['petroleoInicial', 'recargas', 'peaje'],
+  GASTO: ['peajeSdcf', 'peajeAdic', 'viatico', 'cochera', 'llanta', 'lavado', 'otros', 'bonos'],
   MESES: ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'],
 
   mostrar: async function (cont, token) {
@@ -90,11 +116,119 @@ const FormEstadoResultados = {
     if (cont.dataset.listo === '1' && self._datos) return;
     self._token = token;
     cont.innerHTML = '<div class="res-vacio">Cargando estado de resultados…</div>';
-    const r = await llamarBackend('resultadosEstado', { token: token });
+    const [r, cons] = await Promise.all([
+      llamarBackend('resultadosEstado', { token: token }),
+      llamarBackend('consolidadoExportar', {}).catch(function () { return null; })
+    ]);
     if (!r || !r.ok) { cont.innerHTML = '<div class="res-vacio">' + esc((r && r.mensaje) || 'No se pudo cargar.') + '</div>'; return; }
     self._datos = r;
+    self._separar(r, cons);
     cont.dataset.listo = '1';
     self._armar(cont);
+  },
+
+  /** Separa el peaje (con factura, S.D.C.F. y adicional) y la balanza, que el servidor manda sumados. */
+  _separar: function (r, cons) {
+    const n = v => Number(String(v === null || v === undefined ? '' : v).replace(/S\/|\s|,/g, '')) || 0;
+    const por = {};
+    this._sinSeparar = 0;
+    if (cons && cons.ok && Array.isArray(cons.columnas)) {
+      const col = cons.columnas, iCod = col.findIndex(x => /^CODIGO (DEL )?SERVICIO$/i.test(x));
+      const iS = col.indexOf('PEAJE S.D.C.F.'), iA = col.indexOf('PEAJE ADICIONAL'), iB = col.indexOf('BALANZA');
+      if (iCod >= 0 && iS >= 0 && iA >= 0 && iB >= 0) (cons.filas || []).forEach(function (f) {
+        por[String(f[iCod]).trim().toUpperCase()] = { s: n(f[iS]), a: n(f[iA]), b: n(f[iB]) };
+      });
+    }
+    const self = this;
+    r.servicios.forEach(function (x) {
+      if (!x.costos) return;
+      const p = por[String(x.costos.codigo || '').trim().toUpperCase()];
+      if (!p) self._sinSeparar += 1;
+      const k = x.costos, d = p || { s: 0, a: 0, b: 0 };
+      k.peajeSdcf = Math.min(d.s, Number(k.peaje) || 0);
+      k.peajeAdic = Math.min(d.a, (Number(k.peaje) || 0) - k.peajeSdcf);
+      k.peajeFactura = (Number(k.peaje) || 0) - k.peajeSdcf - k.peajeAdic;
+      k.balanza = Math.min(d.b, Number(k.lavadoBalanza) || 0);
+      k.lavado = (Number(k.lavadoBalanza) || 0) - k.balanza;
+    });
+  },
+
+  /* ---------------- costos fijos (Excel importado) ---------------- */
+  _leerFijos: function () {
+    try { const v = JSON.parse(localStorage.getItem(this.CLAVE_FIJOS) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  },
+  _guardarFijos: function (lista) {
+    try { localStorage.setItem(this.CLAVE_FIJOS, JSON.stringify(lista)); return true; } catch (e) { return false; }
+  },
+  _netoFijo: function (x) { return x.igv ? x.monto / this.IGV : x.monto; },
+  _xlsx: function () { return FormConsolidadoServicios._xlsx(); },
+  _plantillaFijos: async function (mes) {
+    const X = await this._xlsx();
+    const m = mes.split('-');
+    const texto = m[1] + '/' + m[0];
+    const filas = [['Planilla', 'Planilla administrativa'], ['Planilla', 'Planilla de conductores (sueldo fijo)'], ['Planilla', 'EsSalud, CTS, gratificaciones'],
+      ['Local', 'Alquiler del local'], ['Local', 'Energía eléctrica'], ['Local', 'Agua'], ['Local', 'Internet y teléfono'],
+      ['Flota', 'Seguros y pólizas'], ['Flota', 'GPS y telemetría'], ['Administración', 'Contador'], ['Administración', 'Otros']];
+    const ws = X.utils.aoa_to_sheet([['MES', 'CATEGORIA', 'CONCEPTO', 'MONTO S/', 'FACTURA CON IGV (SI/NO)']].concat(filas.map(f => [texto, f[0], f[1], '', 'NO'])));
+    ws['!cols'] = [{ wch: 10 }, { wch: 18 }, { wch: 40 }, { wch: 14 }, { wch: 24 }];
+    const ayuda = X.utils.aoa_to_sheet([['Cómo llenarlo'], ['MES: mes/año, por ejemplo 12/2026. Puedes poner varios meses en el mismo archivo.'],
+      ['MONTO S/: el total pagado. Las filas sin monto no se importan.'],
+      ['FACTURA CON IGV: SI = el sistema quita el IGV y lo pasa a impuestos. NO = se toma el monto completo.'],
+      ['Al importar, los meses del archivo reemplazan a los que ya estaban; los demás meses no se tocan.']]);
+    ayuda['!cols'] = [{ wch: 100 }];
+    const wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, ws, 'Costos fijos');
+    X.utils.book_append_sheet(wb, ayuda, 'Ayuda');
+    X.writeFile(wb, 'Plantilla_costos_fijos_' + mes + '.xlsx');
+  },
+  _mesDeCelda: function (v) {
+    const p2 = n => String(n).padStart(2, '0');
+    const bien = (a, m) => (Number(m) >= 1 && Number(m) <= 12 && Number(a) > 2000 && Number(a) < 2100) ? a + '-' + p2(Number(m)) : '';
+    if (v instanceof Date) return bien(v.getUTCFullYear(), v.getUTCMonth() + 1);
+    if (typeof v === 'number' && v > 36000 && v < 74000) { const d = new Date(Math.round((v - 25569) * 86400000)); return bien(d.getUTCFullYear(), d.getUTCMonth() + 1); }
+    const t = String(v === null || v === undefined ? '' : v).trim().toUpperCase();
+    let m = t.match(/^(\d{4})[-\/](\d{1,2})/); if (m) return bien(m[1], m[2]);
+    m = t.match(/^(?:\d{1,2}[-\/])?(\d{1,2})[-\/](\d{4})$/); if (m) return bien(m[2], m[1]);
+    m = t.match(/^([A-ZÁÉÍÓÚ]{3,})\.?\s*(?:DE\s+)?[-\/]?\s*(\d{4})$/);
+    if (m) { const i = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SET', 'OCT', 'NOV', 'DIC'].indexOf(m[1].slice(0, 3).replace('SEP', 'SET')); if (i >= 0) return bien(m[2], i + 1); }
+    return '';
+  },
+  /** Lee la hoja (matriz) y devuelve { filas, errores }. */
+  _interpretarFijos: function (matriz) {
+    const self = this, norm = v => String(v === null || v === undefined ? '' : v).trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const iCab = matriz.findIndex(f => (f || []).some(x => norm(x) === 'MES') && (f || []).some(x => /^MONTO/.test(norm(x))));
+    if (iCab < 0) return { filas: [], errores: ['No encontré las columnas MES y MONTO S/. Usa la plantilla.'] };
+    const cab = Array.from(matriz[iCab], norm), col = re => cab.findIndex(x => re.test(x));
+    const iM = col(/^MES$/), iCat = col(/^CATEGORIA/), iCon = col(/^CONCEPTO/), iMon = col(/^MONTO/), iI = col(/IGV/);
+    const filas = [], errores = [];
+    matriz.slice(iCab + 1).forEach(function (f, i) {
+      const n = iCab + i + 2, bruto = f ? f[iMon] : '';
+      if (bruto === '' || bruto === null || bruto === undefined) return;
+      const monto = typeof bruto === 'number' ? bruto : (/^\s*(S\/\.?)?\s*\d{1,3}(,?\d{3})*(\.\d+)?\s*$/.test(String(bruto)) ? Number(String(bruto).replace(/S\/\.?|\s|,/g, '')) : NaN);
+      const concepto = iCon >= 0 ? String(f[iCon] === null || f[iCon] === undefined ? '' : f[iCon]).trim() : '';
+      if (/^TOTAL/.test(norm(concepto)) || /^TOTAL/.test(norm(f[iM]))) return;
+      const mes = self._mesDeCelda(f[iM]);
+      if (monto === 0) return;
+      if (!mes) { errores.push('Fila ' + n + ': el mes "' + (f[iM] === undefined ? '' : f[iM]) + '" no se entiende (usa 12/2026).'); return; }
+      if (!isFinite(monto) || monto < 0) { errores.push('Fila ' + n + ': el monto "' + bruto + '" no es válido (usa 1234.50).'); return; }
+      const ig = iI >= 0 ? norm(f[iI]) : '';
+      if (ig && ['SI', 'NO', 'S', 'N'].indexOf(ig) < 0) { errores.push('Fila ' + n + ': en FACTURA CON IGV pon SI o NO.'); return; }
+      filas.push({ mes: mes, categoria: (iCat >= 0 && String(f[iCat] || '').trim()) || 'Otros', concepto: concepto || 'Sin nombre', monto: monto, igv: ig === 'SI' || ig === 'S' });
+    });
+    return { filas: filas, errores: errores };
+  },
+  _importarFijos: async function (archivo, alTerminar) {
+    const X = await this._xlsx();
+    const wb = X.read(await archivo.arrayBuffer(), { type: 'array' });
+    const r = this._interpretarFijos(X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }));
+    if (r.errores.length) { mostrarMensaje('No se importó nada. Corrige el Excel:\n' + r.errores.slice(0, 10).join('\n') + (r.errores.length > 10 ? '\n… y ' + (r.errores.length - 10) + ' más.' : ''), 'error'); return; }
+    if (!r.filas.length) { mostrarMensaje('El Excel no tiene montos llenos.', 'error'); return; }
+    const meses = Array.from(new Set(r.filas.map(x => x.mes))).sort();
+    const antes = this._leerFijos(), pisa = meses.filter(m => antes.some(x => x.mes === m));
+    if (pisa.length && !confirmar('Ya hay costos fijos de ' + pisa.join(', ') + '. ¿Reemplazarlos por los del archivo?')) return;
+    if (!this._guardarFijos(antes.filter(x => meses.indexOf(x.mes) < 0).concat(r.filas))) { mostrarMensaje('Este navegador no permitió guardar los costos fijos.', 'error'); return; }
+    alTerminar();
+    mostrarMensaje('Costos fijos importados: ' + r.filas.length + ' concepto(s) de ' + meses.join(', ') + '.', 'exito');
   },
 
   /* ---------------- utilidades ---------------- */
@@ -131,11 +265,20 @@ const FormEstadoResultados = {
     const self = this;
     o.vendido = o.fletes + o.adicDestinos;
     o.ingresos = o.vendido + o.sobrecostos;
-    o.costos = self.COSTOS.reduce(function (a, k) { return a + o[k]; }, 0);
-    o.gasto = o.costos - o.mantenimiento;
+    const suma = l => l.reduce(function (a, k) { return a + o[k]; }, 0);
+    o.costo = suma(self.COSTO);
+    o.gasto = suma(self.GASTO);
+    o.variables = o.costo + o.gasto;
     o.totFacturado = o.facturado + o.scFacturado;
-    o.utilidad = o.ingresos - o.costos;
+    o.utilidad = o.ingresos - o.variables - o.mantenimiento;
     o.margen = o.ingresos ? o.utilidad / o.ingresos * 100 : 0;
+    o.utilFinal = o.utilidad - o.fijos;
+    o.margenFinal = o.ingresos ? o.utilFinal / o.ingresos * 100 : 0;
+    o.costosTodos = o.variables + o.mantenimiento + o.fijos;
+    o.igvVentas = o.totFacturado * (self.IGV - 1);
+    o.igvPetroleo = (o.petroleoInicial + o.recargas) * (self.IGV - 1);
+    o.igvPeaje = o.peaje * (self.IGV - 1);
+    o.igvNeto = o.igvVentas - o.igvPetroleo - o.igvPeaje - o.igvFijos;
     o.utilViaje = o.viajes ? o.utilidad / o.viajes : 0;
     return o;
   },
@@ -158,9 +301,12 @@ const FormEstadoResultados = {
       // Facturado = valor de venta en soles de la factura (con el tipo de cambio de la factura).
       if (s.facturado) o.facturado += Number(s.facturado.soles) > 0 ? Number(s.facturado.soles) : venta; else o.porFacturar += venta;
       if (!s.costos) { o.sinCons += 1; return; }
-      ['viatico', 'peaje', 'cochera', 'llanta', 'lavadoBalanza', 'otros', 'bonos', 'adicionales', 'recargas']
+      ['viatico', 'cochera', 'llanta', 'lavado', 'otros', 'bonos', 'peajeSdcf', 'peajeAdic', 'balanza', 'adicionales']
         .forEach(function (c) { o[c] += Number(s.costos[c]) || 0; });
-      const ini = Number(s.costos.petroleoInicial) || 0, rec = Number(s.costos.recargas) || 0;
+      // Petróleo y peaje vienen con IGV: como costo entra solo la base imponible.
+      o.peaje += s.costos.peajeFactura / self.IGV;
+      const ini = (Number(s.costos.petroleoInicial) || 0) / self.IGV, rec = (Number(s.costos.recargas) || 0) / self.IGV;
+      o.recargas += rec;
       if (ini > 0 && rec >= ini * self.UMBRAL_REPETIDO) {
         o.combRepetido += ini; o.nRepetido += 1;
         if (!self._unaVez) o.petroleoInicial += ini;
@@ -228,6 +374,11 @@ const FormEstadoResultados = {
         .er-lista td.b{ width:34%; }
         .er-lista td.b div{ background:#1c3a5e; height:10px; border-radius:0 4px 4px 0; min-width:1px; }
         .er-lista tr.t td{ font-weight:800; color:#1c3a5e; border-top:1.5px solid #c7ced8; }
+        .er-lista th{ padding:4px; font-size:.7rem; color:#64748b; text-align:right; font-weight:700; border-bottom:1px solid #dde4ec; }
+        .er-lista th:first-child{ text-align:left; }
+        .er-lista tr.g td{ background:#eef3f8; font-weight:800; color:#1c3a5e; font-size:.72rem; }
+        .er-lista tr.apagado td{ color:#64748b; font-size:.78rem; }
+        .er-fijos-acc{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
         .er-lista tr.u td{ background:#dcfce7; color:#166534; font-weight:800; font-size:.95rem; }
         .er-lista tr.u.neg td{ background:#fee2e2; color:#b91c1c; }
       </style>
@@ -248,7 +399,18 @@ const FormEstadoResultados = {
       <div class="res-kpis" id="erKpis"></div>
       <div class="er-grid" style="margin-bottom:14px">
         <div class="res-card"><h3>Ventas, facturación y utilidad (S/)</h3><table class="er-lista" id="erVentas"></table></div>
-        <div class="res-card"><h3>En qué se gastó (S/)</h3><table class="er-lista" id="erGastos"></table></div>
+        <div class="res-card"><h3>Costos variables (S/)</h3><table class="er-lista" id="erGastos"></table></div>
+      </div>
+      <div class="er-grid" style="margin-bottom:14px">
+        <div class="res-card"><h3>Costos fijos (S/)</h3>
+          <div class="er-fijos-acc">
+            <button class="boton-primario boton-chico" type="button" id="erFijosImportar">⬆ Importar Excel</button>
+            <button class="boton-secundario boton-chico" type="button" id="erFijosPlantilla">⬇ Descargar plantilla</button>
+            <button class="boton-secundario boton-chico" type="button" id="erFijosQuitar">Quitar los del mes elegido</button>
+            <input type="file" id="erFijosArchivo" accept=".xlsx,.xls" style="display:none">
+          </div>
+          <table class="er-lista" id="erFijos"></table></div>
+        <div class="res-card"><h3>Impuestos: IGV separado (S/)</h3><table class="er-lista" id="erIgv"></table></div>
       </div>
       <div class="er-nota" id="erNota"></div>
       <div class="er-tabla-wrap"><table class="er-tabla" id="erTabla"></table></div>
@@ -296,6 +458,21 @@ const FormEstadoResultados = {
       self._tcFechas = null;
       await self.mostrar(cont, self._token);
     });
+    const archivo = cont.querySelector('#erFijosArchivo');
+    cont.querySelector('#erFijosImportar').addEventListener('click', function () { archivo.value = ''; archivo.click(); });
+    archivo.addEventListener('change', async function () {
+      if (!archivo.files.length) return;
+      try { await self._importarFijos(archivo.files[0], repintar); } catch (e) { mostrarMensaje('No se pudo leer el Excel: ' + (e.message || e), 'error'); }
+    });
+    cont.querySelector('#erFijosPlantilla').addEventListener('click', async function () {
+      try { await self._plantillaFijos(cont.querySelector('#erHasta').value); } catch (e) { mostrarMensaje(e.message || String(e), 'error'); }
+    });
+    cont.querySelector('#erFijosQuitar').addEventListener('click', function () {
+      const mes = cont.querySelector('#erHasta').value, lista = self._leerFijos();
+      if (!lista.some(x => x.mes === mes)) { mostrarMensaje('No hay costos fijos importados de ' + nombreMes(mes) + '.', 'error'); return; }
+      if (!confirmar('¿Quitar los costos fijos de ' + nombreMes(mes) + '?')) return;
+      self._guardarFijos(lista.filter(x => x.mes !== mes)); repintar();
+    });
     cont.querySelector('#erExportar').addEventListener('click', function () { self._exportar(); });
     self._pintar(cont);
   },
@@ -312,7 +489,9 @@ const FormEstadoResultados = {
       },
       mant: function (m) { return ms.placa.cumple(m.placa); },
       // El mantenimiento solo se puede repartir por placa.
-      incluyeMant: !conFiltroNoPlaca
+      incluyeMant: !conFiltroNoPlaca,
+      // Los costos fijos son de toda la empresa: con un filtro no se pueden repartir.
+      incluyeFijos: !conFiltroNoPlaca && !ms.placa.valores().length
     };
   },
 
@@ -323,6 +502,12 @@ const FormEstadoResultados = {
     const meses = self._ultimos12(hasta);
     self._meses = meses;
     const porMes = self._acumular(f, function (x) { const m = self._mes(x.fecha); return meses.indexOf(m) === -1 ? null : m; }, f.incluyeMant);
+    const fijos = f.incluyeFijos ? self._leerFijos().filter(x => meses.indexOf(x.mes) !== -1) : [];
+    fijos.forEach(function (x) {
+      const o = porMes[x.mes] || (porMes[x.mes] = self._vacio()), neto = self._netoFijo(x);
+      o.fijos += neto; o.igvFijos += x.monto - neto;
+    });
+    Object.keys(porMes).forEach(m => self._cerrar(porMes[m]));
     const total = self._vacio();
     meses.forEach(function (m) {
       const o = porMes[m];
@@ -344,6 +529,7 @@ const FormEstadoResultados = {
     self.LINEAS.forEach(function (l) {
       if (l.k === 'tit') { h += '<tr class="tit"><td colspan="' + (meses.length + 2) + '">' + l.t + '</td></tr>'; return; }
       if (l.k === 'mantenimiento' && !f.incluyeMant) { h += '<tr><td>' + l.t + '</td><td colspan="' + (meses.length + 1) + '" style="text-align:center;color:#94a3b8">No aplica con filtro de cliente, conductor o destino</td></tr>'; return; }
+      if (l.k === 'fijos' && !f.incluyeFijos) { h += '<tr><td>' + l.t + '</td><td colspan="' + (meses.length + 1) + '" style="text-align:center;color:#94a3b8">No aplica con filtros (son de toda la empresa)</td></tr>'; return; }
       h += '<tr class="' + (l.total ? 'tot ' : '') + (l.fuerte ? 'fuerte' : '') + '"><td>' + l.t + '</td>' +
         meses.map(m => celda(l, porMes[m])).join('') + celda(l, total).replace('<td class="', '<td class="col-total ') + '</tr>';
     });
@@ -370,9 +556,10 @@ const FormEstadoResultados = {
       kpi('k-verde', 'Total vendido', 'vendido', mA.viajes + ' viaje(s)') +
       kpi('k-cian', 'Total facturado', 'totFacturado', 'viajes + sobrecostos') +
       kpi('', 'Total sobrecostos', 'sobrecostos', 'facturado S/ ' + self._fmt(mA.scFacturado)) +
-      kpi('k-naranja', 'Total gasto', 'gasto', 'gastos de los viajes', true) +
-      kpi('k-rojo', 'Total costo', 'costos', f.incluyeMant ? 'gasto + mantenimiento' : 'sin mantenimiento (por el filtro)', true) +
-      kpi('k-morado', 'Total utilidad', 'utilidad', 'margen ' + (mA.ingresos ? mA.margen.toFixed(1) : '0.0') + '%');
+      kpi('k-naranja', 'Total costo', 'costo', 'petróleo y peaje sin IGV', true) +
+      kpi('k-naranja', 'Total gasto', 'gasto', 'viáticos, bonos, S.D.C.F. y demás', true) +
+      kpi('k-rojo', 'Costos fijos', 'fijos', f.incluyeFijos ? (mA.fijos ? 'del Excel importado' : 'falta importar el Excel') : 'no aplica con filtros', true) +
+      kpi('k-morado', 'Total utilidad', 'utilFinal', (mA.fijos ? 'después de costos fijos' : 'sin costos fijos todavía') + ' · margen ' + (mA.ingresos ? mA.margenFinal.toFixed(1) : '0.0') + '%');
 
     const pct = function (v, base) { return base ? (v / base * 100).toFixed(1) + '%' : '-'; };
     const fila = function (t, v, cl) { return '<tr class="' + (cl || '') + '"><td>' + t + '</td><td>' + self._fmt(v) + '</td></tr>'; };
@@ -380,18 +567,37 @@ const FormEstadoResultados = {
       fila('Facturado de viajes', mA.facturado) + fila('Facturado de sobrecostos', mA.scFacturado) + fila('Total facturado', mA.totFacturado, 't') +
       fila('Falta facturar (viajes + sobrecostos)', mA.porFacturar + mA.scPorFacturar) +
       fila('Total vendido en viajes', mA.vendido, 't') + fila('+ Total sobrecostos', mA.sobrecostos) +
-      fila('− Total gasto', mA.gasto) + fila('− Mantenimiento', mA.mantenimiento) +
-      fila('= TOTAL UTILIDAD', mA.utilidad, 'u' + (mA.utilidad < 0 ? ' neg' : '')) + '</tbody>';
-    const gastos = self.GASTOS.map(g => ({ t: g.t, v: g.v(mA) }));
-    const mayor = Math.max.apply(null, gastos.map(g => g.v).concat([1]));
-    cont.querySelector('#erGastos').innerHTML = '<tbody>' +
-      gastos.map(g => '<tr><td>' + g.t + '</td><td class="b"><div style="width:' + Math.max(0, g.v / mayor * 100).toFixed(1) + '%"></div></td><td>' + self._fmt(g.v) + '</td><td class="p">' + pct(g.v, mA.gasto) + '</td></tr>').join('') +
-      '<tr class="t"><td>TOTAL GASTO</td><td></td><td>' + self._fmt(mA.gasto) + '</td><td class="p">100%</td></tr>' +
-      '<tr><td>Mantenimiento</td><td></td><td>' + (f.incluyeMant ? self._fmt(mA.mantenimiento) : 'no aplica') + '</td><td></td></tr>' +
-      '<tr class="t"><td>TOTAL COSTO</td><td></td><td>' + self._fmt(mA.costos) + '</td><td></td></tr></tbody>';
+      fila('− Total costo', mA.costo) + fila('− Total gasto', mA.gasto) + fila('− Mantenimiento', mA.mantenimiento) +
+      fila('= Utilidad bruta', mA.utilidad, 't') + fila('− Costos fijos', mA.fijos) +
+      fila('= TOTAL UTILIDAD', mA.utilFinal, 'u' + (mA.utilFinal < 0 ? ' neg' : '')) + '</tbody>';
+    const vars = self.VARIABLES.map(g => ({ t: g.t, costo: g.costo, v: g.v(mA), igv: g.igv ? g.igv(mA) : 0 }));
+    const mayor = Math.max.apply(null, vars.map(g => g.v).concat([1]));
+    const filaV = g => '<tr><td>' + g.t + '</td><td class="b"><div style="width:' + Math.max(0, g.v / mayor * 100).toFixed(1) + '%"></div></td><td>' + self._fmt(g.v + g.igv) + '</td><td>' + (g.costo ? self._fmt(g.igv) : '-') + '</td><td><b>' + self._fmt(g.v) + '</b></td><td class="p">' + pct(g.v, mA.variables) + '</td></tr>';
+    const igvVar = mA.igvPetroleo + mA.igvPeaje;
+    const filaT = (t, v, igv) => '<tr class="t"><td>' + t + '</td><td></td><td>' + self._fmt(v + igv) + '</td><td>' + (igv ? self._fmt(igv) : '-') + '</td><td>' + self._fmt(v) + '</td><td class="p">' + pct(v, mA.variables) + '</td></tr>';
+    const apagada = (t, v) => v ? '<tr class="apagado"><td>' + t + '</td><td></td><td>' + self._fmt(v) + '</td><td></td><td>no cuenta</td><td></td></tr>' : '';
+    cont.querySelector('#erGastos').innerHTML = '<thead><tr><th>Concepto</th><th></th><th>Pagado</th><th>IGV a impuestos</th><th>Cuenta</th><th></th></tr></thead><tbody>' +
+      '<tr class="g"><td colspan="6">COSTO: solo la base imponible</td></tr>' + vars.filter(g => g.costo).map(filaV).join('') + filaT('Total costo', mA.costo, igvVar) +
+      '<tr class="g"><td colspan="6">GASTO: monto completo</td></tr>' + vars.filter(g => !g.costo).map(filaV).join('') + filaT('Total gasto', mA.gasto, 0) +
+      filaT('TOTAL COSTOS VARIABLES', mA.variables, igvVar) +
+      apagada('Balanza (se traslada al cliente)', mA.balanza) + apagada('Depósitos adicionales (ya están en cada gasto)', mA.adicionales) + '</tbody>';
+
+    // Costos fijos del período, por categoría
+    const delPer = fijos.filter(x => doce || x.mes === hasta), cats = {};
+    delPer.forEach(function (x) { const k = x.categoria.toUpperCase(); (cats[k] = cats[k] || {}); cats[k][x.concepto] = (cats[k][x.concepto] || 0) + self._netoFijo(x); });
+    cont.querySelector('#erFijos').innerHTML = '<tbody>' + (!f.incluyeFijos ? '<tr><td>Los costos fijos son de toda la empresa. Borra los filtros para verlos.</td></tr>'
+      : !delPer.length ? '<tr><td>Todavía no hay costos fijos de este período. Descarga la plantilla, llénala (planilla, local, energía…) e impórtala.</td></tr>'
+        : Object.keys(cats).sort().map(k => '<tr class="g"><td colspan="2">' + esc(k) + '</td></tr>' + Object.keys(cats[k]).map(n => fila(esc(n), cats[k][n])).join('')).join('') + fila('TOTAL COSTOS FIJOS', mA.fijos, 't')) + '</tbody>';
+
+    cont.querySelector('#erIgv').innerHTML = '<tbody>' + fila('IGV de lo facturado (viajes + sobrecostos)', mA.igvVentas, 't') +
+      fila('− IGV del petróleo', mA.igvPetroleo) + fila('− IGV del peaje', mA.igvPeaje) + fila('− IGV de costos fijos con factura', mA.igvFijos) +
+      fila('= Diferencia de IGV del período', mA.igvNeto, 't') +
+      '<tr class="apagado"><td colspan="2">Referencial, por fecha del servicio. No incluye el IGV del mantenimiento ni otras compras; el monto a declarar lo define tu contador.</td></tr></tbody>';
     cont.querySelector('#erNota').textContent = 'Ingresos por fecha del servicio (culminados y falsos fletes); dólares convertidos con el tipo de cambio de cada fecha. ' +
-      'Todo sin IGV. Los costos salen del consolidado: ' + (mA.sinCons ? mA.sinCons + ' viaje(s) de este período aún no tienen consolidado y suman ingreso sin costo.' : 'todos los viajes de este período ya lo tienen.') +
+      'Todo sin IGV: petróleo y peaje entran por su base imponible y los demás gastos por su monto completo. El mantenimiento entra como está registrado en taller. Los costos salen del consolidado: ' + (mA.sinCons ? mA.sinCons + ' viaje(s) de este período aún no tienen consolidado y suman ingreso sin costo.' : 'todos los viajes de este período ya lo tienen.') +
       (mA.nRepetido ? (self._unaVez ? ' En ' + mA.nRepetido + ' viaje(s) el combustible estaba dos veces (inicial y recarga): se contó una sola vez y se quitaron S/ ' : ' ⚠ En ' + mA.nRepetido + ' viaje(s) el combustible está sumado dos veces: sobran S/ ') + self._fmt(mA.combRepetido) + '.' : '') +
+      (self._sinSeparar ? ' ⚠ En ' + self._sinSeparar + ' viaje(s) no se pudo separar el S.D.C.F. ni la balanza.' : '') +
+      (f.incluyeFijos && self._leerFijos().length ? ' Los costos fijos importados están guardados solo en este navegador.' : '') +
       (f.incluyeMant ? '' : ' El mantenimiento no se incluye porque hay filtro de cliente, conductor o destino.');
 
     // Gráfico
@@ -403,8 +609,8 @@ const FormEstadoResultados = {
           labels: meses.map(nombre),
           datasets: [
             { type: 'bar', label: 'Ingresos', data: v('ingresos'), backgroundColor: '#1f9d55' },
-            { type: 'bar', label: 'Costos', data: v('costos'), backgroundColor: '#d33a3a' },
-            { type: 'line', label: 'Utilidad', data: v('utilidad'), borderColor: '#1c3a5e', backgroundColor: '#1c3a5e', tension: .25 }
+            { type: 'bar', label: 'Costos', data: v('costosTodos'), backgroundColor: '#d33a3a' },
+            { type: 'line', label: 'Utilidad', data: v('utilFinal'), borderColor: '#1c3a5e', backgroundColor: '#1c3a5e', tension: .25 }
           ]
         },
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { ticks: { callback: x => 'S/ ' + Number(x).toLocaleString('es-PE') } } } }
@@ -435,7 +641,7 @@ const FormEstadoResultados = {
     }, incluyeMant);
     const filas = Object.keys(grupos).map(k => Object.assign({ nombre: k }, grupos[k])).sort((a, b) => b.utilidad - a.utilidad);
     const combustible = function (o) { return o.petroleoInicial + o.recargas; };
-    const viaje = function (o) { return o.costos - combustible(o) - o.mantenimiento; };
+    const viaje = function (o) { return o.variables - combustible(o); };
     cont.querySelector('#erGrupos').innerHTML = '<thead><tr><th>' + ({ placa: 'Placa', cliente: 'Cliente', conductor: 'Conductor', destino: 'Destino' })[campo] +
       '</th><th>Viajes</th><th>Ingresos</th><th>Gastos viaje</th><th>Combustible</th>' + (incluyeMant ? '<th>Mantenim.</th>' : '') +
       '<th>Utilidad</th><th>Margen</th><th>Util./viaje</th></tr></thead><tbody>' +
