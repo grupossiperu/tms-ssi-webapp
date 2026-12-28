@@ -24,14 +24,17 @@
  *   Costos fijos = planilla, local, energía, etc., importados de un Excel.
  *   Utilidad bruta = vendido + sobrecostos - variables - mantenimiento.
  *   Utilidad final = utilidad bruta - costos fijos.
- *   No cuentan: la balanza (se traslada al cliente) y los depósitos adicionales
- *   (son la forma de pagar gastos que ya están en su propio concepto).
- * Los costos fijos importados se guardan en este navegador (localStorage).
+ *   La balanza no cuenta: se refactura al cliente.
+ *   Los depósitos adicionales se reparten por motivo (llantas, viático, lavado,
+ *   peajes, otros...). Pagan gastos que ya están en su concepto del consolidado,
+ *   así que no se suman otra vez; si el concepto está en cero, sí se agregan.
+ * Los costos fijos se guardan en el servidor (hoja COSTOS_FIJOS, backend v149).
  * Combustible repetido: desde octubre 2026 el consolidado trae el petróleo
  * inicial (estimado) y además la nota de venta real como recarga. Si la
  * recarga es >= 60% del inicial se toma como el mismo abastecimiento y se
  * cuenta solo la recarga (casilla para verlo sin esta corrección).
- * Backend: resultadosEstado({token}) y consolidadoExportar (separa S.D.C.F., peaje adicional y balanza).
+ * Backend: resultadosEstado({token}) y consolidadoExportar (separa S.D.C.F., peaje adicional y balanza),
+ *          listarDepositosAdicionales, costosFijosListar y costosFijosGuardar.
  * -------------------------------------------------------------------------
  */
 const FormEstadoResultados = {
@@ -86,9 +89,20 @@ const FormEstadoResultados = {
     { k: 'igvPeaje', t: 'IGV del peaje' },
     { k: 'igvFijos', t: 'IGV de costos fijos con factura' },
     { k: 'igvNeto', t: 'IGV de ventas menos IGV de compras', total: true },
-    { k: 'tit', t: 'NO CUENTAN COMO COSTO' },
-    { k: 'balanza', t: 'Balanza (se traslada al cliente)' },
-    { k: 'adicionales', t: 'Depósitos adicionales (ya están en cada gasto)' }
+    { k: 'tit', t: 'DEPÓSITOS ADICIONALES POR MOTIVO (YA ESTÁN EN SU CONCEPTO)' },
+    { k: 'ad_LLANTAS', t: 'Llantas', siHay: true },
+    { k: 'ad_VIATICO', t: 'Viático', siHay: true },
+    { k: 'ad_LAVADO', t: 'Lavado', siHay: true },
+    { k: 'ad_PEAJES', t: 'Mal cuadre de peajes', siHay: true },
+    { k: 'ad_COMBUSTIBLE', t: 'Combustible', siHay: true },
+    { k: 'ad_POLICIA', t: 'Policía / control', siHay: true },
+    { k: 'ad_MECANICO', t: 'Mecánico', siHay: true },
+    { k: 'ad_COMPRA', t: 'Compra', siHay: true },
+    { k: 'ad_OTROS', t: 'Otros', siHay: true },
+    { k: 'ad_SINMOTIVO', t: 'Sin motivo', siHay: true },
+    { k: 'adicionales', t: 'Total depósitos adicionales', total: true },
+    { k: 'tit', t: 'SE REFACTURA AL CLIENTE' },
+    { k: 'balanza', t: 'Balanza' }
   ],
   // Cuadro de costos variables del dashboard. igv: campo con el impuesto que se separa.
   VARIABLES: [
@@ -104,6 +118,10 @@ const FormEstadoResultados = {
     { t: 'Bonos de conductores', v: o => o.bonos }
   ],
   IGV: 1.18,
+  // Motivo del depósito adicional -> conceptos del consolidado donde ya se registra (el primero recibe lo que falte)
+  AD_CONCEPTO: { LLANTAS: ['llanta'], VIATICO: ['viatico'], LAVADO: ['lavado', 'otros'], PEAJES: ['otros', 'peajeFactura', 'peajeSdcf', 'peajeAdic'],
+    COMBUSTIBLE: ['otros', 'recargas', 'petroleoInicial'], POLICIA: ['otros'], MECANICO: ['otros', 'llanta'], COMPRA: ['otros'], OTROS: ['otros'] },
+  AD_DONDE: { LLANTAS: 'en Llantas', VIATICO: 'en Viáticos', LAVADO: 'en Lavado u Otros', PEAJES: 'en Peaje', COMBUSTIBLE: 'en Petróleo' },
   CLAVE_FIJOS: 'tms_costos_fijos_v1',
   UMBRAL_REPETIDO: 0.6,
   _unaVez: true,
@@ -116,13 +134,19 @@ const FormEstadoResultados = {
     if (cont.dataset.listo === '1' && self._datos) return;
     self._token = token;
     cont.innerHTML = '<div class="res-vacio">Cargando estado de resultados…</div>';
-    const [r, cons] = await Promise.all([
+    const nada = function () { return null; };
+    const [r, cons, dep, fij] = await Promise.all([
       llamarBackend('resultadosEstado', { token: token }),
-      llamarBackend('consolidadoExportar', {}).catch(function () { return null; })
+      llamarBackend('consolidadoExportar', {}).catch(nada),
+      llamarBackend('listarDepositosAdicionales', {}).catch(nada),
+      llamarBackend('costosFijosListar', {}).catch(nada)
     ]);
     if (!r || !r.ok) { cont.innerHTML = '<div class="res-vacio">' + esc((r && r.mensaje) || 'No se pudo cargar.') + '</div>'; return; }
     self._datos = r;
     self._separar(r, cons);
+    self._repartirAdicionales(r, dep);
+    self._fijos = fij && fij.ok && Array.isArray(fij.filas) ? fij.filas : null;
+    await self._subirFijosLocales();
     cont.dataset.listo = '1';
     self._armar(cont);
   },
@@ -153,12 +177,67 @@ const FormEstadoResultados = {
     });
   },
 
-  /* ---------------- costos fijos (Excel importado) ---------------- */
-  _leerFijos: function () {
-    try { const v = JSON.parse(localStorage.getItem(this.CLAVE_FIJOS) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  /** Depósitos adicionales por motivo. Si el gasto ya está en su concepto del consolidado no se suma otra vez. */
+  _repartirAdicionales: function (r, dep) {
+    const self = this;
+    const may = v => String(v === null || v === undefined ? '' : v).trim().toUpperCase();
+    const clave = function (motivo, obs) {
+      const m = may(motivo), o = may(obs);
+      if (/LLANTA/.test(m)) return 'LLANTAS';
+      if (/VIATICO|ALIMENTACION/.test(m)) return 'VIATICO';
+      if (/PEAJE/.test(m)) return 'PEAJES';
+      if (/COMBUSTIBLE/.test(m)) return 'COMBUSTIBLE';
+      if (/POLICIA/.test(m)) return 'POLICIA';
+      if (/MECANICO/.test(m)) return 'MECANICO';
+      if (/COMPRA/.test(m)) return 'COMPRA';
+      return /LAVADO/.test(o) ? 'LAVADO' : 'OTROS';
+    };
+    const por = {}, lotes = {};
+    (Array.isArray(dep) ? dep : []).forEach(function (a) {
+      const est = may(a['ESTADO']);
+      if (est && est !== 'DEPOSITADO') return;
+      const cod = may(a['CODIGO SERVICIO']); if (!cod) return;
+      const lote = may(a['LOTE']);
+      let det = null;
+      try { const j = JSON.parse(a['MOTIVOS DETALLE'] || ''); if (Array.isArray(j) && j.length) det = j; } catch (e) { /* registro antiguo */ }
+      if (det && lote) { if (lotes[lote]) return; lotes[lote] = 1; } // el reparto del lote se cuenta una sola vez
+      if (!det) det = [{ motivo: a['MOTIVO'], monto: a['MONTO'], observacion: a['OBSERVACION'] }];
+      const o = por[cod] || (por[cod] = {});
+      det.forEach(function (x) { const k = clave(x.motivo, x.observacion); o[k] = (o[k] || 0) + (Number(x.monto) || 0); });
+    });
+    self._adFaltaban = [];
+    r.servicios.forEach(function (x) {
+      if (!x.costos) return;
+      const k = x.costos, m = por[may(k.codigo)] || (Array.isArray(dep) ? {} : (Number(k.adicionales) ? { SINMOTIVO: Number(k.adicionales) } : {}));
+      k.adMot = m;
+      Object.keys(m).forEach(function (mot) {
+        const cs = self.AD_CONCEPTO[mot];
+        if (!cs || cs.some(c => Number(k[c]) > 0)) return;
+        k[cs[0]] = (Number(k[cs[0]]) || 0) + m[mot];
+        self._adFaltaban.push({ codigo: k.codigo, fecha: x.fecha, monto: m[mot] });
+      });
+    });
   },
-  _guardarFijos: function (lista) {
-    try { localStorage.setItem(this.CLAVE_FIJOS, JSON.stringify(lista)); return true; } catch (e) { return false; }
+
+  /* ---------------- costos fijos (Excel importado, guardados en el servidor) ---------------- */
+  _fijos: null,
+  _leerFijos: function () { return this._fijos || []; },
+  _guardarFijos: async function (meses, filas) {
+    const r = await llamarBackend('costosFijosGuardar', { meses: meses, filas: filas });
+    if (!r || !r.ok) throw new Error((r && r.mensaje) || 'No se pudieron guardar los costos fijos.');
+    this._fijos = r.filas || [];
+  },
+  /** La versión 20261228f los guardaba en este navegador: se pasan al servidor una sola vez. */
+  _subirFijosLocales: async function () {
+    if (!this._fijos) return;
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(this.CLAVE_FIJOS) || 'null'); } catch (e) { return; }
+    if (!Array.isArray(v) || !v.length) return;
+    const ya = this._fijos.map(x => x.mes), sube = v.filter(x => ya.indexOf(x.mes) < 0);
+    try {
+      if (sube.length) await this._guardarFijos(Array.from(new Set(sube.map(x => x.mes))), sube);
+      localStorage.removeItem(this.CLAVE_FIJOS);
+    } catch (e) { /* se intentará la próxima vez */ }
   },
   _netoFijo: function (x) { return x.igv ? x.monto / this.IGV : x.monto; },
   _xlsx: function () { return FormConsolidadoServicios._xlsx(); },
@@ -224,9 +303,10 @@ const FormEstadoResultados = {
     if (r.errores.length) { mostrarMensaje('No se importó nada. Corrige el Excel:\n' + r.errores.slice(0, 10).join('\n') + (r.errores.length > 10 ? '\n… y ' + (r.errores.length - 10) + ' más.' : ''), 'error'); return; }
     if (!r.filas.length) { mostrarMensaje('El Excel no tiene montos llenos.', 'error'); return; }
     const meses = Array.from(new Set(r.filas.map(x => x.mes))).sort();
+    if (!this._fijos) throw new Error('no se pudo leer lo que ya está guardado. Pulsa Actualizar y vuelve a intentar.');
     const antes = this._leerFijos(), pisa = meses.filter(m => antes.some(x => x.mes === m));
     if (pisa.length && !confirmar('Ya hay costos fijos de ' + pisa.join(', ') + '. ¿Reemplazarlos por los del archivo?')) return;
-    if (!this._guardarFijos(antes.filter(x => meses.indexOf(x.mes) < 0).concat(r.filas))) { mostrarMensaje('Este navegador no permitió guardar los costos fijos.', 'error'); return; }
+    await this._guardarFijos(meses, r.filas);
     alTerminar();
     mostrarMensaje('Costos fijos importados: ' + r.filas.length + ' concepto(s) de ' + meses.join(', ') + '.', 'exito');
   },
@@ -301,8 +381,9 @@ const FormEstadoResultados = {
       // Facturado = valor de venta en soles de la factura (con el tipo de cambio de la factura).
       if (s.facturado) o.facturado += Number(s.facturado.soles) > 0 ? Number(s.facturado.soles) : venta; else o.porFacturar += venta;
       if (!s.costos) { o.sinCons += 1; return; }
-      ['viatico', 'cochera', 'llanta', 'lavado', 'otros', 'bonos', 'peajeSdcf', 'peajeAdic', 'balanza', 'adicionales']
+      ['viatico', 'cochera', 'llanta', 'lavado', 'otros', 'bonos', 'peajeSdcf', 'peajeAdic', 'balanza']
         .forEach(function (c) { o[c] += Number(s.costos[c]) || 0; });
+      Object.keys(s.costos.adMot || {}).forEach(function (m) { o['ad_' + m] += s.costos.adMot[m]; o.adicionales += s.costos.adMot[m]; });
       // Petróleo y peaje vienen con IGV: como costo entra solo la base imponible.
       o.peaje += s.costos.peajeFactura / self.IGV;
       const ini = (Number(s.costos.petroleoInicial) || 0) / self.IGV, rec = (Number(s.costos.recargas) || 0) / self.IGV;
@@ -462,16 +543,19 @@ const FormEstadoResultados = {
     cont.querySelector('#erFijosImportar').addEventListener('click', function () { archivo.value = ''; archivo.click(); });
     archivo.addEventListener('change', async function () {
       if (!archivo.files.length) return;
-      try { await self._importarFijos(archivo.files[0], repintar); } catch (e) { mostrarMensaje('No se pudo leer el Excel: ' + (e.message || e), 'error'); }
+      const btnImp = cont.querySelector('#erFijosImportar'); btnImp.disabled = true; btnImp.textContent = 'Importando…';
+      try { await self._importarFijos(archivo.files[0], repintar); } catch (e) { mostrarMensaje('No se importó: ' + (e.message || e), 'error'); } finally { btnImp.disabled = false; btnImp.textContent = '⬆ Importar Excel'; }
     });
     cont.querySelector('#erFijosPlantilla').addEventListener('click', async function () {
       try { await self._plantillaFijos(cont.querySelector('#erHasta').value); } catch (e) { mostrarMensaje(e.message || String(e), 'error'); }
     });
-    cont.querySelector('#erFijosQuitar').addEventListener('click', function () {
+    cont.querySelector('#erFijosQuitar').addEventListener('click', async function () {
       const mes = cont.querySelector('#erHasta').value, lista = self._leerFijos();
       if (!lista.some(x => x.mes === mes)) { mostrarMensaje('No hay costos fijos importados de ' + nombreMes(mes) + '.', 'error'); return; }
       if (!confirmar('¿Quitar los costos fijos de ' + nombreMes(mes) + '?')) return;
-      self._guardarFijos(lista.filter(x => x.mes !== mes)); repintar();
+      this.disabled = true;
+      try { await self._guardarFijos([mes], []); repintar(); } catch (e) { mostrarMensaje(e.message || String(e), 'error'); }
+      this.disabled = false;
     });
     cont.querySelector('#erExportar').addEventListener('click', function () { self._exportar(); });
     self._pintar(cont);
@@ -529,6 +613,7 @@ const FormEstadoResultados = {
     self.LINEAS.forEach(function (l) {
       if (l.k === 'tit') { h += '<tr class="tit"><td colspan="' + (meses.length + 2) + '">' + l.t + '</td></tr>'; return; }
       if (l.k === 'mantenimiento' && !f.incluyeMant) { h += '<tr><td>' + l.t + '</td><td colspan="' + (meses.length + 1) + '" style="text-align:center;color:#94a3b8">No aplica con filtro de cliente, conductor o destino</td></tr>'; return; }
+      if (l.siHay && !total[l.k]) return;
       if (l.k === 'fijos' && !f.incluyeFijos) { h += '<tr><td>' + l.t + '</td><td colspan="' + (meses.length + 1) + '" style="text-align:center;color:#94a3b8">No aplica con filtros (son de toda la empresa)</td></tr>'; return; }
       h += '<tr class="' + (l.total ? 'tot ' : '') + (l.fuerte ? 'fuerte' : '') + '"><td>' + l.t + '</td>' +
         meses.map(m => celda(l, porMes[m])).join('') + celda(l, total).replace('<td class="', '<td class="col-total ') + '</tr>';
@@ -575,12 +660,15 @@ const FormEstadoResultados = {
     const filaV = g => '<tr><td>' + g.t + '</td><td class="b"><div style="width:' + Math.max(0, g.v / mayor * 100).toFixed(1) + '%"></div></td><td>' + self._fmt(g.v + g.igv) + '</td><td>' + (g.costo ? self._fmt(g.igv) : '-') + '</td><td><b>' + self._fmt(g.v) + '</b></td><td class="p">' + pct(g.v, mA.variables) + '</td></tr>';
     const igvVar = mA.igvPetroleo + mA.igvPeaje;
     const filaT = (t, v, igv) => '<tr class="t"><td>' + t + '</td><td></td><td>' + self._fmt(v + igv) + '</td><td>' + (igv ? self._fmt(igv) : '-') + '</td><td>' + self._fmt(v) + '</td><td class="p">' + pct(v, mA.variables) + '</td></tr>';
-    const apagada = (t, v) => v ? '<tr class="apagado"><td>' + t + '</td><td></td><td>' + self._fmt(v) + '</td><td></td><td>no cuenta</td><td></td></tr>' : '';
+    const apagada = (t, v, nota) => v ? '<tr class="apagado"><td>' + t + '</td><td></td><td>' + self._fmt(v) + '</td><td colspan="3">' + nota + '</td></tr>' : '';
+    const adics = self.LINEAS.filter(l => /^ad_/.test(l.k) && mA[l.k]);
     cont.querySelector('#erGastos').innerHTML = '<thead><tr><th>Concepto</th><th></th><th>Pagado</th><th>IGV a impuestos</th><th>Cuenta</th><th></th></tr></thead><tbody>' +
       '<tr class="g"><td colspan="6">COSTO: solo la base imponible</td></tr>' + vars.filter(g => g.costo).map(filaV).join('') + filaT('Total costo', mA.costo, igvVar) +
       '<tr class="g"><td colspan="6">GASTO: monto completo</td></tr>' + vars.filter(g => !g.costo).map(filaV).join('') + filaT('Total gasto', mA.gasto, 0) +
       filaT('TOTAL COSTOS VARIABLES', mA.variables, igvVar) +
-      apagada('Balanza (se traslada al cliente)', mA.balanza) + apagada('Depósitos adicionales (ya están en cada gasto)', mA.adicionales) + '</tbody>';
+      (adics.length ? '<tr class="g"><td colspan="6">DEPÓSITOS ADICIONALES POR MOTIVO: ya sumados arriba, en su concepto</td></tr>' +
+        adics.map(l => apagada(l.t, mA[l.k], self.AD_DONDE[l.k.slice(3)] || 'en Otros')).join('') + apagada('<b>Total depósitos adicionales</b>', mA.adicionales, '') : '') +
+      (mA.balanza ? '<tr class="g"><td colspan="6">SE REFACTURA AL CLIENTE: no es costo</td></tr>' + apagada('Balanza', mA.balanza, 'se factura aparte') : '') + '</tbody>';
 
     // Costos fijos del período, por categoría
     const delPer = fijos.filter(x => doce || x.mes === hasta), cats = {};
@@ -593,11 +681,13 @@ const FormEstadoResultados = {
       fila('− IGV del petróleo', mA.igvPetroleo) + fila('− IGV del peaje', mA.igvPeaje) + fila('− IGV de costos fijos con factura', mA.igvFijos) +
       fila('= Diferencia de IGV del período', mA.igvNeto, 't') +
       '<tr class="apagado"><td colspan="2">Referencial, por fecha del servicio. No incluye el IGV del mantenimiento ni otras compras; el monto a declarar lo define tu contador.</td></tr></tbody>';
+    const faltaban = (self._adFaltaban || []).filter(x => doce ? meses.indexOf(self._mes(x.fecha)) !== -1 : self._mes(x.fecha) === hasta);
     cont.querySelector('#erNota').textContent = 'Ingresos por fecha del servicio (culminados y falsos fletes); dólares convertidos con el tipo de cambio de cada fecha. ' +
       'Todo sin IGV: petróleo y peaje entran por su base imponible y los demás gastos por su monto completo. El mantenimiento entra como está registrado en taller. Los costos salen del consolidado: ' + (mA.sinCons ? mA.sinCons + ' viaje(s) de este período aún no tienen consolidado y suman ingreso sin costo.' : 'todos los viajes de este período ya lo tienen.') +
       (mA.nRepetido ? (self._unaVez ? ' En ' + mA.nRepetido + ' viaje(s) el combustible estaba dos veces (inicial y recarga): se contó una sola vez y se quitaron S/ ' : ' ⚠ En ' + mA.nRepetido + ' viaje(s) el combustible está sumado dos veces: sobran S/ ') + self._fmt(mA.combRepetido) + '.' : '') +
       (self._sinSeparar ? ' ⚠ En ' + self._sinSeparar + ' viaje(s) no se pudo separar el S.D.C.F. ni la balanza.' : '') +
-      (f.incluyeFijos && self._leerFijos().length ? ' Los costos fijos importados están guardados solo en este navegador.' : '') +
+      (faltaban.length ? ' En ' + faltaban.map(x => x.codigo).join(', ') + ' el depósito adicional no estaba registrado como gasto en el consolidado: se agregaron S/ ' + self._fmt(faltaban.reduce((a, x) => a + x.monto, 0)) + '.' : '') +
+      (f.incluyeFijos && !self._fijos ? ' ⚠ No se pudieron leer los costos fijos guardados; pulsa Actualizar.' : '') +
       (f.incluyeMant ? '' : ' El mantenimiento no se incluye porque hay filtro de cliente, conductor o destino.');
 
     // Gráfico
