@@ -95,6 +95,7 @@ const FormConsolidadoServicios = {
     const msPacking = crearMultiSelect(raiz.querySelector('#msConsPacking'), { textoTodos: 'Todas', onChange: pintar });
 
     async function cargar() {
+      avisoCargandoTabla(raiz.querySelector('#tablaConsolidadoServicios tbody'));
       const pedir = estado => llamarBackend('listarServiciosPendientes', {
         estado: estado,
         fechaDesde: raiz.querySelector('#filtroConsDesde').value.trim(),
@@ -153,11 +154,11 @@ const FormConsolidadoServicios = {
         ' (culminados, falsos fletes y tramos) · ' + pendientes + ' por completar';
 
       const tbody = raiz.querySelector('#tablaConsolidadoServicios tbody');
-      tbody.innerHTML = '';
+      paginarFilas(tbody, filas, pintarFila);
       if (!filas.length) {
         tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color:#8b95a1; padding:18px;">No hay servicios culminados ni falsos fletes con estos filtros.</td></tr>';
       }
-      filas.forEach(function (f) {
+      function pintarFila(f) {
         if (f._tramo) {
           const t = f._t, ok = completo(f);
           const trT = document.createElement('tr');
@@ -211,7 +212,7 @@ const FormConsolidadoServicios = {
           FormConsolidadoServicio.abrir(f._fila, f._estadoServ || 'CULMINADO');
         });
         tbody.appendChild(tr);
-      });
+      }
       refrescarSnapshot();
     }
 

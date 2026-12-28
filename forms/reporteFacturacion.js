@@ -58,6 +58,7 @@ const FormReporteFacturacion = {
 
     abrirPanel('Reporte de facturación', html, function (raiz) {
       const filas = r.filas.slice().sort(function (a, b) { return String(b.fechaFacturacion).localeCompare(String(a.fechaFacturacion)) || String(a.factura).localeCompare(String(b.factura)); });
+      filas.forEach(function (f, i) { f._fila = i; });
       const $ = function (id) { return raiz.querySelector('#' + id); };
       const fechaVista = function (v) { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? Number(m[3]) + '/' + Number(m[2]) + '/' + m[1] : ''; };
       const usd = function (n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
@@ -90,12 +91,16 @@ const FormReporteFacturacion = {
           if (bk && f.booking.indexOf(bk) === -1) return false;
           return true;
         });
-        $('tablaRF').querySelector('tbody').innerHTML = visibles.length ? visibles.map(function (f) {
-          return '<tr><td>' + esc(f.clienteFacturacion) + '</td><td>' + esc(f.empresa) + '</td><td>' + esc(f.conductor) + '</td><td>' + esc(f.placa) +
+        const tbody = $('tablaRF').querySelector('tbody');
+        paginarFilas(tbody, visibles, function (f) {
+          const tr = document.createElement('tr');
+          tr.innerHTML = '<td>' + esc(f.clienteFacturacion) + '</td><td>' + esc(f.empresa) + '</td><td>' + esc(f.conductor) + '</td><td>' + esc(f.placa) +
             '</td><td>' + esc(f.almacenSalida) + '</td><td>' + esc(f.almacenLlegada) + '</td><td>' + esc(f.destino) + '</td><td>' + esc(f.booking) +
             '</td><td>' + esc(f.contenedor) + '</td><td>' + esc(f.clienteGuia) + '</td><td>' + esc(fechaVista(f.fechaFacturacion)) + '</td><td>' + esc(f.factura) +
-            '</td><td>' + usd(f.ventaDolares) + '</td><td>' + estadoHtml(f) + '</td></tr>';
-        }).join('') : '<tr><td colspan="14" style="color:#8b95a1;padding:16px;">No hay facturas con estos filtros.</td></tr>';
+            '</td><td>' + usd(f.ventaDolares) + '</td><td>' + estadoHtml(f) + '</td>';
+          tbody.appendChild(tr);
+        }, { nombre: 'Facturas' });
+        if (!visibles.length) tbody.innerHTML = '<tr><td colspan="14" style="color:#8b95a1;padding:16px;">No hay facturas con estos filtros.</td></tr>';
         const total = visibles.reduce(function (a, f) { return a + (Number(f.ventaDolares) || 0); }, 0);
         $('tablaRF').querySelector('tfoot').innerHTML = visibles.length ? '<tr><td colspan="12" style="text-align:right">TOTAL (' + visibles.length + ' servicio' + (visibles.length === 1 ? '' : 's') + ')</td><td>' + usd(total) + '</td><td></td></tr>' : '';
         $('rfCuenta').textContent = visibles.length + ' factura(s) · total ' + usd(total);

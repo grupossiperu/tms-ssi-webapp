@@ -107,7 +107,7 @@ const FormSelFacturaViaje = {
         $('factResumen').textContent = 'No se pudo cargar la lista.';
         return;
       }
-      todas = filas.map(f => Object.assign({}, f, { _fecha: iso(f.fechaServicio), _cli: txt(f.cliente1), _dest: txt(f.destino1), _placa: txt(f.placa) }));
+      todas = filas.map(f => Object.assign({}, f, { _fecha: iso(f.fechaServicio), _cli: txt(f.cliente1), _dest: txt(f.destino1), _placa: txt(f.placa), _fila: txt(f.codigo) + '|' + txt(f.tipoFact) + '|' + txt(f.booking) }));
       const unicos = k => Array.from(new Set(todas.map(f => f[k]).filter(Boolean))).sort();
       msCliente.setOpciones(unicos('_cli'));
       msDestino.setOpciones(unicos('_dest'));
@@ -121,6 +121,7 @@ const FormSelFacturaViaje = {
       const tbody = $('tablaFact').querySelector('tbody');
       seleccionado = null;
       if (!noFact) {
+        paginarFilas(tbody, [], function () {}); // quita los botones de página de la lista anterior
         tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#8b95a1;padding:16px;">Cargando…</td></tr>';
         const r = await llamarBackend('noFacturableListar', {});
         if (!r || !r.ok) { tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#b91c1c;padding:16px;">' + esc((r && r.mensaje) || 'No se pudo cargar.') + '</td></tr>'; return; }
@@ -132,8 +133,8 @@ const FormSelFacturaViaje = {
       const lista = noFact.filas.filter(f => (!desde || f.fecha >= desde) && (!hasta || f.fecha <= hasta) && (!bk || txt(f.booking).replace(/\s+/g, '').indexOf(bk) !== -1) &&
         (!q || [f.booking, f.contenedor, f.codigo, f.destino, f.cliente, f.placa, f.motivo].some(v => txt(v).indexOf(q) !== -1))).sort((a, b) => b.fecha.localeCompare(a.fecha));
       $('factResumen').textContent = lista.length + ' viaje(s) no facturable(s). Se hicieron pero no se cobran; en Resultados cuentan solo el costo.';
-      tbody.innerHTML = lista.length ? '' : '<tr><td colspan="9" style="text-align:center;color:#8b95a1;padding:16px;">No hay viajes no facturables con estos filtros.</td></tr>';
-      lista.forEach(function (f) {
+      lista.forEach(f => { f._fila = f.fila; });
+      paginarFilas(tbody, lista, function (f) {
         const tr = document.createElement('tr');
         tr.innerHTML = '<td><span class="fact-badge" style="background:#fee2e2;color:#b91c1c">No facturable</span>' +
           (noFact.puede ? '<br><button type="button" class="boton-secundario boton-chico" data-rev style="margin-top:4px;font-size:.7rem;padding:2px 6px">Devolver a pendiente</button>' : '') + '</td>' +
@@ -153,6 +154,7 @@ const FormSelFacturaViaje = {
         });
         tbody.appendChild(tr);
       });
+      if (!lista.length) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#8b95a1;padding:16px;">No hay viajes no facturables con estos filtros.</td></tr>';
     }
 
     function pintar() {
@@ -184,11 +186,12 @@ const FormSelFacturaViaje = {
         ' facturado(s)' + (lista.length !== todas.length ? ' <span style="color:#8b95a1">(en total hay ' + totPend + ' pendiente(s))</span>' : '') +
         '. Orden: pendientes primero y luego la fecha más reciente.';
       if (!lista.length) {
+        paginarFilas(tbody, [], function () {});
         tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#8b95a1;padding:16px;">No hay servicios con estos filtros.</td></tr>';
         return;
       }
       let grupo = null;
-      lista.forEach(function (f) {
+      paginarFilas(tbody, lista, function (f) {
         const hecho = facturado(f);
         if (!ver && grupo !== hecho) {
           grupo = hecho;
@@ -207,7 +210,8 @@ const FormSelFacturaViaje = {
           seleccionado = f;
         });
         tbody.appendChild(tr);
-      });
+        // Al cambiar de página se suelta la selección, para no facturar un viaje que no está a la vista.
+      }, { nombre: 'Servicios', antes: function () { grupo = null; seleccionado = null; } });
       if (typeof _refrescarSnapshotFormulario === 'function') _refrescarSnapshotFormulario();
     }
 

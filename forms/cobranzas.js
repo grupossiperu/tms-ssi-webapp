@@ -199,6 +199,7 @@ const FormCobranzas = {
     let vis = [];
     const hoy = d.hoy;
     const en7 = (function () { const m = hoy.match(/^(\d{4})-(\d{2})-(\d{2})/); const f = new Date(+m[1], +m[2] - 1, +m[3] + 7); return f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0'); })();
+    todas.forEach(function (f, i) { f._fila = i; });
     const pintar = function () {
       const ven = $('cbFVen').value, de = $('cbFDesde').value, ha = $('cbFHasta').value, vde = $('cbFVDesde').value, vha = $('cbFVHasta').value;
       const detr = $('cbFDetr').value, mon = $('cbFMon').value, q = $('cbFBuscar').value.trim().toUpperCase();
@@ -216,13 +217,17 @@ const FormCobranzas = {
         if (q && (f.numero + ' ' + f.servicios.map(s => s.booking + ' ' + s.contenedor + ' ' + s.codigo).join(' ')).toUpperCase().indexOf(q) === -1) return false;
         return estTxt !== undefined;
       });
-      $('cbTablaT').querySelector('tbody').innerHTML = vis.length ? vis.slice(0, 600).map(f => '<tr><td class="i"><b>' + esc(f.cliente) + '</b></td><td class="i"><b>' + esc(f.numero) +
+      const tbodyT = $('cbTablaT').querySelector('tbody');
+      paginarFilas(tbodyT, vis, function (f) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td class="i"><b>' + esc(f.cliente) + '</b></td><td class="i"><b>' + esc(f.numero) +
         '</b><br><small class="cb-gris">' + esc(f.servicios[0] ? f.servicios[0].booking : '') + '</small></td><td class="c">' + esc(f.tipo.slice(0, 5)) + '</td><td class="c">' + self._f(f.fecha) +
         '</td><td class="c">' + self._vence(f) + '</td><td>' + self._m(f.conIgv ? f.total : f.valor, f.moneda) + '</td><td>' + (f.detr ? self._m(f.detraccion, f.moneda) : '<span class="cb-gris">sin detr.</span>') +
         '</td><td>' + self._m(f.aCobrar, f.moneda) + '</td><td class="' + (f.vencido ? 'cb-rojo' : '') + '"><b>' + self._m(f.saldo, f.moneda) + '</b></td><td class="c">' + self._badge(f) +
-        '</td><td class="c">' + self._detrBadge(f) + '</td><td class="c"><button class="cb-mini" data-cli="' + esc(f.cliente) + '" title="Abrir cliente">›</button></td></tr>').join('') +
-        (vis.length > 600 ? '<tr><td colspan="12" class="c cb-gris">Se muestran 600 de ' + vis.length + '. Usa los filtros (la copia incluye todas).</td></tr>' : '')
-        : '<tr><td colspan="12" class="c" style="color:#8b95a1;padding:16px">No hay facturas con estos filtros.</td></tr>';
+        '</td><td class="c">' + self._detrBadge(f) + '</td><td class="c"><button class="cb-mini" data-cli="' + esc(f.cliente) + '" title="Abrir cliente">›</button></td>';
+        tbodyT.appendChild(tr);
+      }, { nombre: 'Facturas' });
+      if (!vis.length) tbodyT.innerHTML = '<tr><td colspan="12" class="c" style="color:#8b95a1;padding:16px">No hay facturas con estos filtros.</td></tr>';
       const tot = {};
       vis.forEach(f => { const t = tot[f.moneda] = tot[f.moneda] || { ac: 0, s: 0, n: 0 }; t.ac += f.aCobrar; t.s += f.saldo; t.n++; });
       $('cbTablaT').querySelector('tfoot').innerHTML = Object.keys(tot).map(m => '<tr><td colspan="7" class="i">TOTAL ' + (m === 'PEN' ? 'S/' : 'USD') + ' · ' + tot[m].n + ' factura(s)</td><td>' +
@@ -236,7 +241,8 @@ const FormCobranzas = {
     msEst.setOpciones(['FACTURADO', 'PAGO PARCIAL', 'PAGADO', 'VENCIDO', 'SIN MONTO']);
     msTipo.setOpciones(['VIAJE', 'SOBRECOSTO', 'BALANZA']);
     ['cbFVen', 'cbFDesde', 'cbFHasta', 'cbFVDesde', 'cbFVHasta', 'cbFDetr', 'cbFMon'].forEach(id => $(id).addEventListener('change', pintar));
-    $('cbFBuscar').addEventListener('input', pintar);
+    let esperaT = null;
+    $('cbFBuscar').addEventListener('input', function () { clearTimeout(esperaT); esperaT = setTimeout(pintar, 250); });
     $('cbFLimpiar').addEventListener('click', function () {
       [msCli, msEst, msTipo].forEach(m => m.limpiar());
       ['cbFVen', 'cbFDesde', 'cbFHasta', 'cbFVDesde', 'cbFVHasta', 'cbFDetr', 'cbFMon', 'cbFBuscar'].forEach(id => { $(id).value = ''; });

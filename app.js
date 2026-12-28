@@ -249,7 +249,8 @@ function actualizarPanel(titulo, htmlContenido, alInicializar) {
  *   filas      todas las filas ya filtradas y ordenadas (cada una con _fila)
  *   pintarFila función que crea el <tr> de una fila y lo agrega al tbody
  *   opts       { estado: objeto donde recordar la página, mostrar: _fila que debe quedar a la vista,
- *                reiniciar: true para volver a la página 1 }
+ *                reiniciar: true para volver a la página 1,
+ *                antes: función que se llama antes de dibujar cada página, nombre: 'Viajes' por defecto }
  * Si cambia el conjunto de filas (otro filtro) vuelve a la página 1; si solo se recarga, se queda donde estaba.
  */
 const FILAS_POR_PAGINA = 50;
@@ -278,6 +279,7 @@ function paginarFilas(tbody, filas, pintarFila, opts) {
   const pintar = function () {
     const ini = st.pagina * FILAS_POR_PAGINA;
     tbody.innerHTML = '';
+    if (opts.antes) opts.antes();
     filas.slice(ini, ini + FILAS_POR_PAGINA).forEach(pintarFila);
     barra.innerHTML = '';
     barra.style.display = paginas > 1 ? 'flex' : 'none';
@@ -297,7 +299,7 @@ function paginarFilas(tbody, filas, pintarFila, opts) {
     boton('« Primera', 0, 'Ir a la primera página');
     boton('‹ Anterior', st.pagina - 1, 'Página anterior');
     const txt = document.createElement('span');
-    txt.innerHTML = 'Viajes <b>' + (ini + 1) + '–' + Math.min(ini + FILAS_POR_PAGINA, filas.length) + '</b> de <b>' + filas.length + '</b> · página ' + (st.pagina + 1) + ' de ' + paginas;
+    txt.innerHTML = (opts.nombre || 'Viajes') + ' <b>' + (ini + 1) + '–' + Math.min(ini + FILAS_POR_PAGINA, filas.length) + '</b> de <b>' + filas.length + '</b> · página ' + (st.pagina + 1) + ' de ' + paginas;
     barra.appendChild(txt);
     boton('Siguiente ›', st.pagina + 1, 'Página siguiente');
     boton('Última »', paginas - 1, 'Ir a la última página');
