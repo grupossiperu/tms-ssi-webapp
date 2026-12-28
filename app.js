@@ -49,7 +49,7 @@ function _desempacar(r) {
  */
 // 05/12/2026: acciones que solo leen (se pueden reintentar sin riesgo de duplicar).
 function _esConsulta(accion) {
-  return /^(listar|obtener|cargar|filtrar|buscar|datos|reporte|resultados|tipoCambio|validar|sesionInfo|usuariosListar|usuariosSolicitudes|cobranzaDatos|consolidadoExportar|noFacturableListar|tramosDatos|borrarServicioInfo|sobrecostosListar|sobrecostoHistorial|acarreoListar|qrListar|qrVer|miServicio|misDocumentos|liqDatos|liqHistorial|liqMia|descuentosListar|contratosListar|polizasListar|repsolDiarioUltimo|repsolCredito|repsolListar|nvListar|cierreListar|cierreDatos|inc(Config|MisReportes|Tablero|Foto)$|mt(Datos|Kardex|Historial|ControlMant$|RegistrosDia|LecturaEnFecha|CorrDatos)|botChats|liquidacionConductores)/.test(String(accion || ''));
+  return /^(listar|obtener|cargar|filtrar|buscar|datos|reporte|resultados|tipoCambio|validar|sesionInfo|usuariosListar|usuariosSolicitudes|cobranzaDatos|consolidadoExportar|noFacturableListar|tramosDatos|borrarServicioInfo|sobrecostosListar|sobrecostoHistorial|acarreoListar|acarreoArchivo|qrListar|qrVer|miServicio|misDocumentos|liqDatos|liqHistorial|liqMia|descuentosListar|contratosListar|polizasListar|repsolDiarioUltimo|repsolCredito|repsolListar|nvListar|cierreListar|cierreDatos|inc(Config|MisReportes|Tablero|Foto)$|mt(Datos|Kardex|Historial|ControlMant$|RegistrosDia|LecturaEnFecha|CorrDatos)|botChats|liquidacionConductores)/.test(String(accion || ''));
 }
 
 async function llamarBackend(accion, datos) {

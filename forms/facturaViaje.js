@@ -193,7 +193,7 @@ const FormFacturaViaje = {
     (function () {
       const caja = raiz.querySelector('#factDocsAcarreo');
       if (!caja || typeof FormAcarreoDocs === 'undefined') return;
-      FormAcarreoDocs.cargar(true).then(function () { caja.innerHTML = FormAcarreoDocs.enlacesHtml(datos.codigoServicio); })
+      FormAcarreoDocs.cargar(true).then(function () { caja.innerHTML = FormAcarreoDocs.enlacesHtml(datos.codigoServicio, datos.cliente); })
         .catch(function () { caja.textContent = 'No se pudieron cargar los documentos del acarreo.'; });
     })();
     const self = this;
