@@ -717,7 +717,7 @@ const FormEstadoResultados = {
 
     // Gráfico (solo los meses con movimiento, para que se vea grande)
     if (window.Chart) {
-      const conDatos = meses.filter(m => porMes[m] && (porMes[m].ingresos || porMes[m].costosTodos));
+      const conDatos = meses.filter(m => porMes[m] && porMes[m].ingresos);
       if (self._grafico) { try { self._grafico.destroy(); } catch (e) { /* no-op */ } }
       const v = function (k) { return conDatos.map(m => Math.round(porMes[m][k])); };
       self._grafico = new Chart(cont.querySelector('#erGrafico'), {
@@ -726,7 +726,7 @@ const FormEstadoResultados = {
           datasets: [
             { type: 'bar', label: 'Ingresos', data: v('ingresos'), backgroundColor: '#1f9d55' },
             { type: 'bar', label: 'Costos', data: v('costosTodos'), backgroundColor: '#d33a3a' },
-            { type: 'line', label: 'Utilidad', data: v('utilFinal'), borderColor: '#1c3a5e', backgroundColor: '#1c3a5e', tension: .25, borderWidth: 3, pointRadius: 5 }
+            { type: 'line', order: -1, label: 'Utilidad', data: v('utilFinal'), borderColor: '#1c3a5e', backgroundColor: '#1c3a5e', tension: .25, borderWidth: 3, pointRadius: 5 }
           ]
         },
         options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
