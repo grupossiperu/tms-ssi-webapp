@@ -30,6 +30,27 @@ const FormServicio = {
    */
   corregirTarifa: async function (ref, alVolver) {
     if (!this.puedeCorregirTarifa()) { mostrarMensaje('Su usuario no puede editar servicios. Pida la corrección a Operaciones o al Maestro.', 'error'); return; }
+    if (this._abriendoTarifa) return;
+    this._abriendoTarifa = true;
+    // La ventana de origen se queda a la vista, con este aviso, hasta que el servicio esté listo para abrirse.
+    const origen = document.getElementById('overlay-panel');
+    const aviso = document.createElement('div');
+    aviso.textContent = '⏳ Abriendo el servicio para corregir la tarifa…';
+    aviso.style.cssText = 'position:fixed;left:50%;top:24px;transform:translateX(-50%);z-index:10060;background:#1c3a5e;color:#fff;padding:10px 18px;border-radius:10px;font-weight:700;font-size:.9rem;box-shadow:0 8px 24px rgba(0,0,0,.3)';
+    document.body.appendChild(aviso);
+    let abierto = false;
+    try {
+      await this._abrirParaTarifa(ref, alVolver, origen, function () { abierto = true; });
+    } catch (e) {
+      if (abierto) cerrarPanel();
+      mostrarMensaje('No se pudo abrir el servicio. Intente de nuevo.', 'error');
+    } finally {
+      aviso.remove();
+      this._abriendoTarifa = false;
+    }
+  },
+
+  _abrirParaTarifa: async function (ref, alVolver, origen, alAbrir) {
     let fila = ref.fila;
     if (!fila) {
       const cod = String(ref.codigo || '').trim().toUpperCase().replace(/-T\d+$/, '');
@@ -38,14 +59,17 @@ const FormServicio = {
       if (!s) { mostrarMensaje('No se encontró el servicio ' + cod + '.', 'error'); return; }
       fila = s._fila;
     }
-    guardarPanelDebajo(alVolver);
-    try {
-      await this.abrir(fila, { volver: cerrarPanel, corregirTarifa: true });
-    } catch (e) {
-      cerrarPanel();
-      mostrarMensaje('No se pudo abrir el servicio. Intente de nuevo.', 'error');
-      return;
-    }
+    let cancelado = false;
+    await this.abrir(fila, {
+      volver: cerrarPanel, corregirTarifa: true,
+      antesDeAbrir: function () {
+        // Si mientras cargaba cerraron la ventana de origen, ya no se abre nada.
+        if (document.getElementById('overlay-panel') !== origen) { cancelado = true; return false; }
+        guardarPanelDebajo(alVolver);
+        alAbrir();
+      }
+    });
+    if (cancelado) return;
     const campo = document.getElementById('txtTarifa1Servicio');
     if (!campo) return;
     const conMoneda = function () {
@@ -69,6 +93,7 @@ const FormServicio = {
     // Corrección puntual: cambia este servicio, no la tabla de Tarifas.
     this._corregirTarifa = !!(opts && opts.corregirTarifa);
     const datos = await llamarBackend('datosIniciales_Servicio', {});
+    if (opts && typeof opts.antesDeAbrir === 'function' && opts.antesDeAbrir() === false) return;
     this._datos = datos;
     this._modoEdicion = !!filaEdicion;
     this._filaEdicion = filaEdicion || null;
