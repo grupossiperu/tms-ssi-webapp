@@ -21,7 +21,9 @@ const FormConsolidadoServicio = {
   _filaServicioOrigen: null,
   _estadoOrigen: '',
 
-  abrir: async function (filaServicio, estadoOrigen) {
+  abrir: async function (filaServicio, estadoOrigen, opts) {
+    // opts.volver: función a llamar después de grabar (p. ej. volver a la Liquidación)
+    this._volver = (opts && typeof opts.volver === 'function') ? opts.volver : null;
     const servicio = await llamarBackend('cargarDatosServicioParaConsolidado', { fila: filaServicio });
     if (!respuestaValida(servicio) || !servicio || typeof servicio !== 'object') {
       mostrarMensaje((servicio && servicio.mensaje) || 'No se pudo cargar el servicio.', 'error');
@@ -1088,7 +1090,8 @@ const FormConsolidadoServicio = {
 
       if (!resp || !resp.ok) { mostrarMensaje((resp && resp.mensaje) || 'No se pudo grabar el consolidado.', 'error'); return; }
       mostrarMensaje(resp.mensaje + (resp.codigoServicio ? ' Código: ' + resp.codigoServicio : ''), 'exito');
-      cerrarPanel();
+      if (self._volver) { const vv = self._volver; self._volver = null; vv(); }
+      else cerrarPanel();
     });
 
     calcularMesSemana();
