@@ -231,12 +231,24 @@ const FormLiquidacionConductores = {
     const head = document.querySelector('#overlay-panel .panel-header');
     if (head) {
       const x = head.querySelector('.cerrar-panel');
+      // La foto del formulario se toma cuando el usuario empieza a escribir (el consolidado
+      // termina de llenarse solo unos segundos después de abrir, eso no cuenta como cambio).
+      const cuerpoC = document.getElementById('cuerpo-panel');
+      let foto = null;
+      if (cuerpoC) cuerpoC.addEventListener('focusin', function (ev) { if (ev.isTrusted && foto === null) foto = _serializarFormulario(cuerpoC); }, true);
       const salir = function () {
         const c = document.getElementById('cuerpo-panel');
-        if (c && _snapshotFormulario !== null && _serializarFormulario(c) !== _snapshotFormulario &&
+        if (c && foto !== null && _serializarFormulario(c) !== foto &&
           !window.confirm('Tienes cambios sin guardar en el consolidado. ¿Volver a la liquidación sin guardar?')) return;
         FormConsolidadoServicio._volver = null; volver();
       };
+      const cancelar = document.getElementById('btnInicioConsolidado');
+      if (cancelar) {
+        const nuevo = cancelar.cloneNode(true); // quita el "cerrar todo" original
+        nuevo.textContent = '← Volver a la liquidación';
+        cancelar.parentNode.replaceChild(nuevo, cancelar);
+        nuevo.addEventListener('click', salir);
+      }
       if (x) { x.removeAttribute('onclick'); x.addEventListener('click', salir); x.title = 'Volver a la liquidación'; }
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'boton-secundario'; b.textContent = '← Volver a la liquidación';
