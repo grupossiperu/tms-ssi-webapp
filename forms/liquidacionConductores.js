@@ -200,7 +200,50 @@ const FormLiquidacionConductores = {
     const tieneSrv = !!(this._srvPorCod && this._srvPorCod[cod]);
     return '<b>' + esc(bk || '—') + '</b><span class="lq-mot">' + esc(f.clave || '') + '</span>' +
       (tieneSrv ? '<span class="lq-lnk"><button type="button" class="lq-btn" data-verviaje="' + esc(cod) + '" title="Ver el seguimiento del viaje (horas, tiempos y sobrecostos)">🚚 Viaje</button>' +
-        '<button type="button" class="lq-btn" data-veracarreo="' + esc(cod) + '" title="Ver los documentos del acarreo (EIR/Ticket, GRE, GRT)">📎 Acarreo</button></span>' : '');
+        '<button type="button" class="lq-btn" data-veracarreo="' + esc(cod) + '" title="Ver los documentos del acarreo (EIR/Ticket, GRE, GRT)">📎 Acarreo</button>' +
+        '<button type="button" class="lq-btn" data-vercons="' + esc(cod) + '" title="Ver / revisar el consolidado del viaje (gastos, combustible, km)">📋 Consolidado</button></span>' : '');
+  },
+  /** 29/12: abre el consolidado del viaje y al cerrar/grabar vuelve a la liquidación tal como estaba. */
+  _verConsolidado: async function (cod) {
+    const self = this;
+    const s = (self._srvPorCod || {})[cod];
+    if (!s || typeof FormConsolidadoServicio === 'undefined') { mostrarMensaje('No se encontró el servicio ' + cod + '.', 'error'); return; }
+    const cont = document.getElementById('overlay-panel') && document.getElementById('overlay-panel').parentNode;
+    if (!cont) return;
+    const btn = self._raiz && self._raiz.querySelector('[data-vercons="' + cod + '"]');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
+    // Se guarda la ventana de la liquidación completa (con sus filtros) para restaurarla
+    const guardado = document.createDocumentFragment();
+    while (cont.firstChild) guardado.appendChild(cont.firstChild);
+    const volver = function () {
+      cont.innerHTML = ''; cont.appendChild(guardado);
+      if (btn) { btn.disabled = false; btn.textContent = '📋 Consolidado'; }
+      _refrescarSnapshotFormulario();
+      // Recarga los datos por si se cambió el consolidado
+      if (typeof self._cargar === 'function') { try { self._cargar(); } catch (e) {} }
+    };
+    const estado = String(s['ESTADO'] || 'CULMINADO').toUpperCase().trim() || 'CULMINADO';
+    try { await FormConsolidadoServicio.abrir(s._fila, estado, { volver: volver }); }
+    catch (e) { volver(); mostrarMensaje('No se pudo abrir el consolidado.', 'error'); return; }
+    // Si no se abrió (error del servidor), se restaura la liquidación
+    if (!document.getElementById('overlay-panel')) { volver(); return; }
+    // La "x" y un botón "← Volver a la liquidación" regresan a la liquidación
+    const head = document.querySelector('#overlay-panel .panel-header');
+    if (head) {
+      const x = head.querySelector('.cerrar-panel');
+      const salir = function () {
+        const c = document.getElementById('cuerpo-panel');
+        if (c && _snapshotFormulario !== null && _serializarFormulario(c) !== _snapshotFormulario &&
+          !window.confirm('Tienes cambios sin guardar en el consolidado. ¿Volver a la liquidación sin guardar?')) return;
+        FormConsolidadoServicio._volver = null; volver();
+      };
+      if (x) { x.removeAttribute('onclick'); x.addEventListener('click', salir); x.title = 'Volver a la liquidación'; }
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'boton-secundario'; b.textContent = '← Volver a la liquidación';
+      b.style.cssText = 'margin-left:auto;margin-right:10px;font-size:.8rem;padding:4px 10px';
+      b.addEventListener('click', salir);
+      if (x) head.insertBefore(b, x); else head.appendChild(b);
+    }
   },
   _verViaje: async function (cod) {
     const self = this;
@@ -477,6 +520,7 @@ const FormLiquidacionConductores = {
     $('lqCuerpo').querySelectorAll('[data-rev]').forEach(c => c.addEventListener('change', () => self._marcarRev(c.dataset.rev, c.checked, c)));
     $('lqCuerpo').querySelectorAll('[data-verviaje]').forEach(b => b.addEventListener('click', () => self._verViaje(b.dataset.verviaje)));
     $('lqCuerpo').querySelectorAll('[data-veracarreo]').forEach(b => b.addEventListener('click', () => self._verAcarreo(b.dataset.veracarreo)));
+    $('lqCuerpo').querySelectorAll('[data-vercons]').forEach(b => b.addEventListener('click', () => self._verConsolidado(b.dataset.vercons)));
     $('lqCuerpo').querySelectorAll('[data-irq]').forEach(b => b.addEventListener('click', () => { $('lqQuin').value = b.dataset.irq; $('lqEst').value = ''; self._pintar(); }));
     _refrescarSnapshotFormulario();
   },
