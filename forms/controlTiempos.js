@@ -1,7 +1,8 @@
 /**
  * forms/controlTiempos.js  (v112)
  * -------------------------------------------------------------------------
- * Resultados → pestaña "Control de tiempos".
+ * Resultados → pestaña "Control de tiempos" y Operaciones → "Estudios de tiempo"
+ * (abrir(): ventana propia para Operaciones y Maestro, empieza por Tiempo en planta).
  * Solo servicios con el seguimiento COMPLETO (_seguimientoCompleto).
  * Tiempos (horas):
  *  - Planta: llegada planta → salida planta.
@@ -57,18 +58,30 @@ const FormControlTiempos = {
     return { valores: v, revisar: rev };
   },
 
-  mostrar: async function (cont) {
+  /** Ventana "Estudios de tiempo" (Operaciones y Maestro). */
+  abrir: function () {
     const self = this;
+    abrirPanel('Estudios de tiempo', '<div id="etCont"></div>', function (raiz) {
+      self.mostrar(raiz.querySelector('#etCont'), { indicador: 'planta', orden: -1 });
+    }, { ancho: true });
+  },
+
+  /** op.indicador: indicador inicial; op.orden: 1 menor a mayor, -1 mayor a menor. */
+  mostrar: async function (cont, op) {
+    const self = this;
+    op = op || {};
+    const indIni = op.indicador || 'total';
+    self._datos = null;
     self._cont = cont;
     cont.innerHTML = `
       <style>
-        .ct-barra { display:grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap:10px; align-items:end; margin-bottom:10px; }
+        .ct-barra { display:grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap:10px; align-items:end; margin-bottom:10px; }
         .ct-barra .campo { margin:0; }
         .ct-kpis { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:10px; margin-bottom:12px; }
         .ct-kpi { border-radius:10px; padding:8px 11px; background:#f1f5f9; border-left:5px solid #1c3a5e; }
         .ct-kpi.gas { border-left-color:#7c3aed; background:#f5f3ff; } .ct-kpi.tot { border-left-color:#16a34a; background:#f0fdf4; } .ct-kpi.tm { border-left-color:#d97706; background:#fffbeb; }
         .ct-kpi span { display:block; font-size:.66rem; text-transform:uppercase; color:#64748b; font-weight:700; letter-spacing:.3px; }
-        .ct-kpi b { font-size:1.2rem; color:#1c3a5e; } .ct-kpi small { display:block; font-size:.68rem; color:#64748b; }
+        .ct-kpi b { font-size:1.2rem; color:#1c3a5e; } .ct-kpi b span { display:inline; font-size:inherit; color:inherit; text-transform:none; letter-spacing:0; } .ct-kpi small { display:block; font-size:.68rem; color:#64748b; }
         .ct-card { background:#fff; border:1px solid #dbe2ea; border-radius:10px; padding:10px 12px; margin-bottom:12px; }
         .ct-card h3 { margin:0 0 8px; font-size:.86rem; color:#1c3a5e; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
         .ct-t { width:100%; table-layout:fixed; border-collapse:collapse; font-size:.76rem; }
@@ -85,6 +98,7 @@ const FormControlTiempos = {
       <div class="ct-barra">
         <div class="campo"><label>Impo / Expo</label><div id="ctTipo"></div></div>
         <div class="campo"><label>Conductor</label><div id="ctCond"></div></div>
+        <div class="campo"><label>Cliente</label><div id="ctCli"></div></div>
         <div class="campo"><label>Planta</label><div id="ctPlanta"></div></div>
         <div class="campo"><label>Destino</label><div id="ctDest"></div></div>
         <div class="campo"><label>Desde (fecha del servicio)</label><input type="date" id="ctDesde"></div>
@@ -94,7 +108,7 @@ const FormControlTiempos = {
       <div class="ct-kpis" id="ctKpis"></div>
       <div class="ct-card">
         <h3><span>Promedios por grupo (horas) <small style="font-weight:400;color:#64748b">· clic en un encabezado para ordenar (▲ menor a mayor)</small></span>
-          <span class="ct-seg" id="ctPor"><button data-p="PLANTA" class="act">Por planta</button><button data-p="DESTINO">Por destino</button><button data-p="CONDUCTOR">Por conductor</button><button data-p="TIPO">Por Impo/Expo</button><button data-p="VIAJE">Viaje por viaje</button></span></h3>
+          <span class="ct-seg" id="ctPor"><button data-p="PLANTA" class="act">Por planta</button><button data-p="DESTINO">Por destino</button><button data-p="CONDUCTOR">Por conductor</button><button data-p="CLIENTE">Por cliente</button><button data-p="TIPO">Por Impo/Expo</button><button data-p="VIAJE">Viaje por viaje</button></span></h3>
         <div id="ctTabla"></div>
       </div>
       <div class="ct-card">
@@ -114,13 +128,14 @@ const FormControlTiempos = {
     self._ms = {
       tipo: crearMultiSelect($('ctTipo'), { textoTodos: 'Todos', onChange: repintar }),
       cond: crearMultiSelect($('ctCond'), { textoTodos: 'Todos', onChange: repintar }),
+      cli: crearMultiSelect($('ctCli'), { textoTodos: 'Todos', onChange: repintar }),
       planta: crearMultiSelect($('ctPlanta'), { textoTodos: 'Todas', onChange: repintar }),
       dest: crearMultiSelect($('ctDest'), { textoTodos: 'Todos', onChange: repintar })
     };
     ['ctDesde', 'ctHasta'].forEach(id => $(id).addEventListener('change', repintar));
     self._por = 'PLANTA';
-    self._sortK = 'total'; self._sortDir = 1;
-    $('ctInd').innerHTML = self.IND.map(i => '<option value="' + i.k + '"' + (i.k === 'total' ? ' selected' : '') + '>' + i.t + '</option>').join('');
+    self._sortK = indIni; self._sortDir = op.orden || 1;
+    $('ctInd').innerHTML = self.IND.map(i => '<option value="' + i.k + '"' + (i.k === indIni ? ' selected' : '') + '>' + i.t + '</option>').join('');
     $('ctInd').addEventListener('change', () => self._graficos());
     $('ctExportar').addEventListener('click', () => self._exportar());
     $('ctTabla').addEventListener('click', function (ev) {
@@ -137,20 +152,22 @@ const FormControlTiempos = {
     });
     let r = null;
     try { r = await llamarBackend('listarConSeguimiento', { origen: 'controlTiempos' }); } catch (e) { r = null; }
+    if (self._cont !== cont || !document.contains(cont)) return; // se cerró la ventana mientras cargaba
     const lista = r ? Object.values(r).filter(x => x && typeof x === 'object' && x['CODIGO SERVICIO']) : [];
     if (!lista.length) { $('ctAviso').innerHTML = '<span style="color:#b91c1c">No se pudo cargar la información del seguimiento.</span>'; return; }
     const U = s => String(s || '').trim().toUpperCase();
     self._datos = lista.filter(x => x._seguimientoCompleto === true).map(function (x) {
       const c = self._calc(x);
-      return { x: x, v: c.valores, rev: c.revisar, tipo: U(x['TIPO DE CARGA']) || 'SIN TIPO', cond: U(x['CONDUCTOR']) || 'SIN CONDUCTOR',
+      return { x: x, v: c.valores, rev: c.revisar, tipo: U(x['TIPO DE CARGA']) || 'SIN TIPO', cond: U(x['CONDUCTOR']) || 'SIN CONDUCTOR', cli: U(x['CLIENTE PARA FACTURACIÓN']) || 'SIN CLIENTE',
         planta: U(x['PACKING']) || 'SIN PLANTA', dest: U(x['DESTINO 1']) || 'SIN DESTINO', fecha: self._f(x['FECHA DE PROGRAMACION']) };
     });
     self._totalServicios = lista.length;
-    const op = k => Array.from(new Set(self._datos.map(d => d[k]))).sort();
-    self._ms.tipo.setOpciones(op('tipo'));
-    self._ms.cond.setOpciones(op('cond'));
-    self._ms.planta.setOpciones(op('planta'));
-    self._ms.dest.setOpciones(op('dest'));
+    const opc = k => Array.from(new Set(self._datos.map(d => d[k]))).sort();
+    self._ms.tipo.setOpciones(opc('tipo'));
+    self._ms.cond.setOpciones(opc('cond'));
+    self._ms.cli.setOpciones(opc('cli'));
+    self._ms.planta.setOpciones(opc('planta'));
+    self._ms.dest.setOpciones(opc('dest'));
     self._pintar();
   },
 
@@ -158,7 +175,7 @@ const FormControlTiempos = {
     const self = this, $ = id => self._cont.querySelector('#' + id);
     const de = $('ctDesde').value, ha = $('ctHasta').value;
     const dDe = de ? new Date(de + 'T00:00:00') : null, dHa = ha ? new Date(ha + 'T23:59:59') : null;
-    return (self._datos || []).filter(d => self._ms.tipo.cumple(d.tipo) && self._ms.cond.cumple(d.cond) && self._ms.planta.cumple(d.planta) && self._ms.dest.cumple(d.dest) &&
+    return (self._datos || []).filter(d => self._ms.tipo.cumple(d.tipo) && self._ms.cond.cumple(d.cond) && self._ms.cli.cumple(d.cli) && self._ms.planta.cumple(d.planta) && self._ms.dest.cumple(d.dest) &&
       (!dDe || (d.fecha && d.fecha >= dDe)) && (!dHa || (d.fecha && d.fecha <= dHa)));
   },
 
@@ -185,8 +202,8 @@ const FormControlTiempos = {
     // Tabla por grupo o viaje por viaje
     const fl = k => self._sortK === k ? (self._sortDir > 0 ? ' ▲' : ' ▼') : '';
     const thS = 'cursor:pointer;user-select:none';
-    const cab = '<tr><th data-sort="nombre" style="' + thS + '">' + ({ PLANTA: 'Planta', DESTINO: 'Destino', CONDUCTOR: 'Conductor', TIPO: 'Impo / Expo', VIAJE: 'Viaje' })[self._por] + fl('nombre') + '</th><th data-sort="n" style="' + thS + '">Viajes' + fl('n') + '</th>' +
-      self.IND.map(i => '<th data-sort="' + i.k + '" style="' + thS + '" title="' + esc(i.d) + ' · clic para ordenar">' + i.t.replace(' (con t. muertos)', ' c/TM').replace(' (sin t. muertos)', ' s/TM').replace('Tiempo en ', '') + fl(i.k) + '</th>').join('') + '</tr>';
+    const cab = '<tr><th data-sort="nombre" style="' + thS + '">' + ({ PLANTA: 'Planta', DESTINO: 'Destino', CONDUCTOR: 'Conductor', CLIENTE: 'Cliente', TIPO: 'Impo / Expo', VIAJE: 'Viaje' })[self._por] + fl('nombre') + '</th><th data-sort="n" style="' + thS + '">Viajes' + fl('n') + '</th>' +
+      self.IND.map(i => '<th data-sort="' + i.k + '" style="' + thS + '" title="' + esc(i.d) + ' · clic para ordenar">' + i.t.replace(' (con t. muertos)', ' c/TM').replace(' (sin t. muertos)', ' s/TM').replace('Tiempo en planta', 'Planta') + fl(i.k) + '</th>').join('') + '</tr>';
     const ordenar = function (arr, val, nom) {
       const k = self._sortK, dir = self._sortDir;
       return arr.sort(function (a, b) {
@@ -199,10 +216,10 @@ const FormControlTiempos = {
     let filas = '';
     if (self._por === 'VIAJE') {
       const ord = ordenar(vis.slice(), (d, k) => k === 'n' ? 1 : (d.v[k] !== undefined ? d.v[k] : null), d => d.x['CODIGO SERVICIO']);
-      filas = ord.map(d => '<tr><td><b>' + esc(d.x['CODIGO SERVICIO']) + '</b><br><small>' + esc(d.planta) + ' · ' + esc(d.dest) + '<br>' + esc(d.cond) + '</small></td><td>1</td>' +
+      filas = ord.map(d => '<tr><td><b>' + esc(d.x['CODIGO SERVICIO']) + '</b><br><small>' + esc(d.planta) + ' · ' + esc(d.dest) + '<br>' + esc(d.cond) + ' · ' + esc(d.cli) + '</small></td><td>1</td>' +
         self.IND.map(i => '<td>' + (d.v[i.k] !== undefined ? self._txt(d.v[i.k]) : (d.rev.indexOf(i.k) >= 0 ? '<span style="color:#b45309" title="Fechas a revisar">⚠</span>' : '—')) + '</td>').join('') + '</tr>').join('');
     } else {
-      const key = { PLANTA: 'planta', DESTINO: 'dest', CONDUCTOR: 'cond', TIPO: 'tipo' }[self._por];
+      const key = { PLANTA: 'planta', DESTINO: 'dest', CONDUCTOR: 'cond', CLIENTE: 'cli', TIPO: 'tipo' }[self._por];
       const g = {};
       vis.forEach(d => { (g[d[key]] = g[d[key]] || []).push(d); });
       const est = {}; Object.keys(g).forEach(n => { est[n] = {}; self.IND.forEach(i => { const e = self._est(g[n], i.k); est[n][i.k] = e ? e.prom : null; }); });
@@ -227,7 +244,7 @@ const FormControlTiempos = {
 
   /** Grupos según "Ver por" (en "Viaje por viaje" los gráficos agrupan por planta). */
   _grupos: function (vis) {
-    const key = { PLANTA: 'planta', DESTINO: 'dest', CONDUCTOR: 'cond', TIPO: 'tipo', VIAJE: 'planta' }[this._por];
+    const key = { PLANTA: 'planta', DESTINO: 'dest', CONDUCTOR: 'cond', CLIENTE: 'cli', TIPO: 'tipo', VIAJE: 'planta' }[this._por];
     const g = {}; vis.forEach(d => { (g[d[key]] = g[d[key]] || []).push(d); });
     return g;
   },
@@ -247,7 +264,7 @@ const FormControlTiempos = {
     const ind = self.IND.find(i => i.k === k);
     const g = self._grupos(vis);
     const flota = self._est(vis, k);
-    const nomGrupo = ({ PLANTA: 'planta', DESTINO: 'destino', CONDUCTOR: 'conductor', TIPO: 'tipo de carga', VIAJE: 'planta' })[self._por];
+    const nomGrupo = ({ PLANTA: 'planta', DESTINO: 'destino', CONDUCTOR: 'conductor', CLIENTE: 'cliente', TIPO: 'tipo de carga', VIAJE: 'planta' })[self._por];
     // Análisis comparativo
     const filas = Object.keys(g).map(n => ({ n: n, e: self._est(g[n], k) })).filter(x => x.e && x.e.n >= 3).sort((a, b) => a.e.prom - b.e.prom);
     let an = '';
@@ -306,7 +323,7 @@ const FormControlTiempos = {
     const fF = d => d ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear() : '';
     const nom = {}; self.IND.forEach(i => { nom[i.k] = i.t + ' (h)'; });
     const wb = XLSX.utils.book_new();
-    const porTxt = ({ PLANTA: 'Planta', DESTINO: 'Destino', CONDUCTOR: 'Conductor', TIPO: 'Impo-Expo', VIAJE: 'Planta' })[self._por];
+    const porTxt = ({ PLANTA: 'Planta', DESTINO: 'Destino', CONDUCTOR: 'Conductor', CLIENTE: 'Cliente', TIPO: 'Impo-Expo', VIAJE: 'Planta' })[self._por];
     const g = self._grupos(vis);
     const resumen = Object.keys(g).map(n => { const o = {}; o[porTxt] = n; o['Viajes'] = g[n].length; self.IND.forEach(i => { const e = self._est(g[n], i.k); o[nom[i.k]] = e ? r2(e.prom) : ''; }); return o; })
       .sort((a, b) => (a[nom.total] === '' ? 9e9 : a[nom.total]) - (b[nom.total] === '' ? 9e9 : b[nom.total]));
